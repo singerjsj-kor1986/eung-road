@@ -4,7 +4,7 @@ import Script from 'next/script'
 
 // 메타데이터 설정: SEO와 검색 엔진 최적화를 위한 설정입니다.
 export const metadata: Metadata = {
-  title: '이응도로안전전 | 주차장 차선도색 및 안전시설물 설치 전문',
+  title: '이응도로안전 | 주차장 차선도색 및 안전시설물 설치 전문',
   description: '주차장도색, 차선도색, 융착식 도색, 카스토퍼 및 과속방지턱 등 안전시설물 설치 견적 문의 서비스입니다.',
   
   // 검색 엔진이 참고하는 핵심 키워드들입니다.
