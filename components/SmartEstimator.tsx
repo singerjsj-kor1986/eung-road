@@ -697,6 +697,5 @@ export default function SmartEstimator() {
         </div>
 
       </div>
-    </div>
   );
 }
