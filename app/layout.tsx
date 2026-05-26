@@ -1,5 +1,5 @@
 import './globals.css'
-import Script from 'next/script' // Next.js 전용 스크립트 컴포넌트
+import Script from 'next/script'
 
 export default function RootLayout({
   children,
@@ -8,10 +8,14 @@ export default function RootLayout({
 }) {
   return (
     <html lang="ko">
+      <head>
+        {/* 네이버 소유 확인 메타 태그 */}
+        <meta name="naver-site-verification" content="bd01c431a9e96539f3aeec9a87f282c9b60c3686" />
+      </head>
       <body>
         {children}
         
-        {/* 인스타그램 위젯 스크립트 (Behold에서 받은 주소를 여기에 넣으세요) */}
+        {/* 인스타그램 위젯 스크립트 */}
         <Script 
           src="https://services.behold.so/link/kMTxH" 
           strategy="lazyOnload" 
