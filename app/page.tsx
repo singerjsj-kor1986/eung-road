@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import SmartEstimator from '@/components/SmartEstimator';
+import WorkScheduleSection from '@/components/WorkScheduleSection';
 
 // --- [4대 핵심 분야] 데이터 정의 (AI 개요 기반 업데이트) ---
 const SERVICE_DETAILS = {
@@ -40,8 +40,16 @@ const SERVICE_DETAILS = {
 };
 
 // --- 블로그 섹션 컴포넌트 ---
+interface BlogPost {
+  id?: string;
+  link: string;
+  title: string;
+  date?: string;
+  thumbnail?: string;
+}
+
 function BlogSection() {
-  const [posts, setPosts] = useState<any[]>([]);
+  const [posts, setPosts] = useState<BlogPost[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -149,7 +157,6 @@ export default function Home() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   
   const [selectedId, setSelectedId] = useState<keyof typeof SERVICE_DETAILS | null>(null);
-  const [isEstimatorOpen, setIsEstimatorOpen] = useState(false);
 
   // 공지사항 상태 관리
   const [isNoticeOpen, setIsNoticeOpen] = useState(false);
@@ -165,7 +172,7 @@ export default function Home() {
 
     if (!expiryTime || currentTime > parseInt(expiryTime)) {
       localStorage.removeItem('hideNoticePopup');
-      setIsNoticeOpen(true);
+      queueMicrotask(() => setIsNoticeOpen(true));
     }
 
     return () => window.removeEventListener('scroll', handleScroll);
@@ -184,17 +191,20 @@ export default function Home() {
       
       {/* NAV */}
       <nav className={`fixed top-0 w-full z-[100] transition-all duration-500 px-6 md:px-16 flex justify-between items-center ${
-        isScrolled || isMobileMenuOpen ? 'bg-[#0F172A]/95 backdrop-blur-md py-4 border-b border-white/5 shadow-2xl' : 'bg-transparent py-6 md:py-8'
+        isScrolled || isMobileMenuOpen ? 'bg-[#0F172A]/95 backdrop-blur-md py-4 lg:py-3 border-b border-white/5 shadow-2xl' : 'bg-transparent py-6 md:py-8 lg:bg-[#0F172A] lg:py-3 lg:border-b lg:border-white/5'
       }`}>
-        <a href="#home" className="flex items-center gap-4 z-[110] cursor-pointer group">
-          <div className="flex gap-1.5 items-center">
+        <a href="#home" className="flex items-center gap-4 z-[110] min-w-0 cursor-pointer group">
+          <div className="flex gap-1.5 items-center shrink-0">
             <div className="w-1 h-6 bg-[#EF4444] rounded-full shadow-[0_0_10px_rgba(239,68,68,0.8)]"></div>
             <div className="w-1 h-6 bg-[#FACC15] rounded-full shadow-[0_0_10px_rgba(250,204,21,0.8)]"></div>
             <div className="w-1 h-6 bg-[#22C55E] rounded-full shadow-[0_0_10px_rgba(34,197,94,0.8)]"></div>
           </div>
-          <div className="flex flex-col">
+          <div className="flex flex-col min-w-0">
             <span className="text-xl md:text-2xl font-[1000] tracking-tighter uppercase italic leading-none text-white group-hover:text-[#22C55E] transition-colors">이응도로안전</span>
-            <span className="text-[9px] font-black tracking-[0.45em] text-white/40 uppercase mt-1 leading-none">Safety First Engineering</span>
+            <span className="lg:hidden text-[9px] font-black tracking-[0.45em] text-white/40 uppercase mt-1 leading-none">Safety First Engineering</span>
+            <span className="hidden lg:block text-[12px] font-bold tracking-tight text-white/75 mt-1.5 leading-none whitespace-nowrap">
+              안전을 긋다, <span className="text-[#22C55E] italic">원칙을 세우다.</span>
+            </span>
           </div>
         </a>
         
@@ -205,70 +215,54 @@ export default function Home() {
         </button>
 
         <div className={`fixed inset-0 w-full h-screen bg-[#0F172A] z-[150] flex flex-col items-center justify-start pt-36 gap-8 transition-all duration-500 lg:hidden ${isMobileMenuOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}>
-          {['About', 'Services', 'Estimator', 'Portfolio', 'Contact'].map((item) => (
+          {[
+            { id: 'schedule', label: '실시간 시공 일정' },
+            { id: 'about', label: '회사소개' },
+            { id: 'services', label: '사업분야' },
+            { id: 'portfolio', label: '시공사례' },
+            { id: 'contact', label: '견적문의' },
+          ].map((item) => (
             <button 
-              key={item} 
+              key={item.id} 
               onClick={() => {
                 setIsMobileMenuOpen(false);
-                if (item === 'Estimator') {
-                  setIsEstimatorOpen(true);
-                } else {
-                  const element = document.getElementById(item.toLowerCase());
-                  if (element) element.scrollIntoView({ behavior: 'smooth' });
-                }
+                const element = document.getElementById(item.id);
+                if (element) element.scrollIntoView({ behavior: 'smooth' });
               }} 
               className="text-[24px] font-black tracking-[0.25em] text-white hover:text-[#22C55E] cursor-pointer bg-transparent border-none"
             >
-              {item === 'About' ? '회사소개' : item === 'Services' ? '사업분야' : item === 'Estimator' ? '스마트셀프견적' : item === 'Portfolio' ? '시공사례' : '견적문의'}
+              {item.label}
             </button>
           ))}
         </div>
 
-        <div className="hidden lg:flex gap-10 text-[14px] font-bold tracking-wider text-white/70">
+        <div className="hidden lg:flex shrink-0 gap-8 xl:gap-12 text-[14px] font-bold tracking-wider text-white/70">
+          <a href="#schedule" className="hover:text-[#22C55E] transition-colors">실시간 시공 일정</a>
           <a href="#about" className="hover:text-[#22C55E] transition-colors">회사소개</a>
           <a href="#services" className="hover:text-[#22C55E] transition-colors">사업분야</a>
-          <button onClick={() => setIsEstimatorOpen(true)} className="hover:text-[#22C55E] transition-colors font-bold bg-transparent border-none p-0 cursor-pointer text-white/70">스마트셀프견적</button>
           <a href="#portfolio" className="hover:text-[#22C55E] transition-colors">시공사례</a>
           <a href="#contact" className="hover:text-[#22C55E] transition-colors">견적문의</a>
         </div>
       </nav>
 
       {/* HERO */}
-      <section id="home" className="relative min-h-[55vh] md:h-[70vh] flex items-center px-6 md:px-32 bg-[#0F172A] pt-16">
-        <div className="absolute inset-0">
-          <img src="https://images.unsplash.com/photo-1545143333-6382f1d5b893?q=80&w=2000" className="w-full h-full object-cover opacity-10 grayscale" alt="Hero" />
-          <div className="absolute inset-0 bg-gradient-to-b from-[#0F172A] via-transparent to-[#0F172A]"></div>
-        </div>
-        <div className="relative z-10 w-full max-w-5xl">
-          <div className="inline-flex items-center gap-3 mb-6 md:mb-8">
-            <span className="h-[1px] w-12 bg-[#22C55E]"></span>
-            <span className="text-[#22C55E] text-[10px] font-black tracking-[0.5em] uppercase">Road Safety & Principle</span>
+      <section id="home" className="relative flex items-end bg-[#0F172A] px-6 md:px-32 h-[180px] md:h-[230px] pb-5 md:pb-6 lg:hidden">
+        <div className="w-full max-w-5xl">
+          <div className="inline-flex items-center gap-2.5 mb-1.5 md:mb-2">
+            <span className="h-[1px] w-8 bg-[#22C55E]"></span>
+            <span className="text-[#22C55E] text-[10px] font-black tracking-[0.35em] md:tracking-[0.45em] uppercase">Road Safety & Principle</span>
           </div>
-          <h1 className="text-[9vw] md:text-[5.5vw] font-black leading-[1.1] tracking-[-0.04em] mb-6 text-white break-keep">
-            안전을 긋다, <br /><span className="text-[#22C55E] italic">원칙을 세우다.</span>
+          <h1 className="text-[1.35rem] sm:text-3xl md:text-[2rem] font-black leading-tight tracking-[-0.03em] text-white break-keep">
+            안전을 긋다, <span className="text-[#22C55E] italic">원칙을 세우다.</span>
           </h1>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-end">
-            <p className="text-white/50 text-sm md:text-base font-medium leading-relaxed break-keep max-sm">
-              속도보다 안전을, 마감보다 원칙을 우선합니다. <br /> 
-              타협하지 않는 <span className="text-white">규격 시공</span>으로 <br />
-              도로 위 소중한 생명을 지킵니다.
-            </p>
-            
-            <div className="flex flex-col sm:flex-row gap-2.5 w-full mt-4 md:mt-0">
-              <a href="https://open.kakao.com/o/sv4661ui" target="_blank" rel="noopener noreferrer" className="flex-1 px-2 py-3.5 bg-[#FAE100] text-[#3C1E1E] font-[900] text-[15px] sm:text-[13px] hover:bg-white transition-all rounded-xl text-center shadow-md tracking-tight block">
-                카톡 견적 상담
-              </a>
-              <a href="tel:010-8339-6557" className="flex-1 px-2 py-3.5 border border-white/10 bg-white/5 text-white font-[900] text-[15
-            px] sm:text-[13px] hover:bg-white hover:text-black transition-all rounded-xl text-center tracking-tight block">
-                전화 상담하기
-              </a>
-              <button onClick={() => setIsEstimatorOpen(true)} className="flex-1 px-2 py-3.5 bg-[#22C55E] text-white font-[900] text-[15px] sm:text-[13px] hover:bg-[#16a34a] transition-all rounded-xl text-center shadow-[0_0_15px_rgba(34,197,94,0.4)] tracking-tight block animate-pulse hover:animate-none cursor-pointer border-none">
-                ⚡ 스마트 셀프견적 ⚡
-              </button>
-            </div>
-          </div>
+          <p className="mt-1.5 md:mt-2 text-white/55 text-xs sm:text-sm font-medium break-keep">
+            도로 및 주차장 차선도색 전문기업
+          </p>
         </div>
       </section>
+
+      {/* WORK SCHEDULE */}
+      <WorkScheduleSection />
 
       {/* IDENTITY */}
       <section id="about" className="pt-14 pb-16 md:pt-20 md:pb-24 px-6 md:px-32 max-w-7xl mx-auto border-t border-white/5">
@@ -281,7 +275,7 @@ export default function Home() {
             </h3>
           </div>
           <div className="lg:col-span-6 text-white/50 text-sm md:text-base font-medium leading-relaxed break-keep pt-1">
-            이응도로안전의 최우선 가치는 속도가 아닌 '원칙'입니다. 이윤을 위해 공정을 생략하거나 하자와 타협하지 않습니다. 정해진 안전 수칙을 완벽히 지키고, 표준 시방서 규격을 미련할 만큼 바르게 준수하는 것만이 장기적으로 신뢰받는 기업을 만드는 유일한 길임을 약속드립니다.
+            이응도로안전의 최우선 가치는 속도가 아닌 ‘원칙’입니다. 이윤을 위해 공정을 생략하거나 하자와 타협하지 않습니다. 정해진 안전 수칙을 완벽히 지키고, 표준 시방서 규격을 미련할 만큼 바르게 준수하는 것만이 장기적으로 신뢰받는 기업을 만드는 유일한 길임을 약속드립니다.
           </div>
         </div>
 
@@ -384,19 +378,6 @@ export default function Home() {
         </div>
       )}
 
-      {/* 스마트 셀프견적 모달 */}
-      {isEstimatorOpen && (
-        <div className="fixed inset-0 z-[400] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-[#020617]/95 backdrop-blur-md" onClick={() => setIsEstimatorOpen(false)}></div>
-          <div className="relative bg-[#0F172A] border border-white/10 rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col text-white">
-            <button onClick={() => setIsEstimatorOpen(false)} className="absolute top-4 right-4 z-50 w-8 h-8 flex items-center justify-center bg-black/50 hover:bg-red-500 backdrop-blur-md rounded-full border border-white/10 text-white transition-all text-xs border-none cursor-pointer">✕</button>
-            <div className="p-2 md:p-4 overflow-y-auto custom-scrollbar">
-              <SmartEstimator />
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 중요 공지사항 팝업 레이어 */}
       {isNoticeOpen && (
         <div className="fixed inset-0 z-[500] flex items-center justify-center p-4">
@@ -412,7 +393,6 @@ export default function Home() {
               </h3>
               <div className="text-slate-300 text-sm leading-relaxed space-y-2 break-keep">
                 <p>안녕하세요. 이응도로안전입니다.</p>
-                <p>현재 스마트 셀프견적 시스템 연동이 정상 완료되어 실시간 가견적 조회가 원활하게 가능합니다.</p>
                 <p>도로 차선 도색, 미끄럼방지 포장 등 표준 시방서 규격을 엄격히 지키는 고품질 책임 시공을 약속드립니다. 궁금한 사항은 언제든 문의해 주시기 바랍니다.</p>
               </div>
             </div>
