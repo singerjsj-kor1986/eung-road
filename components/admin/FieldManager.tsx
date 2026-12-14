@@ -3,11 +3,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { SCHEDULE_STATUS_META } from '@/lib/schedule/types';
-import { getKoreaTodayKey } from '@/lib/schedule/utils';
-import { FieldJob, FieldJobInput, WORK_METHODS } from '@/lib/admin/types';
+import { extractSiGunGu, getKoreaTodayKey } from '@/lib/schedule/utils';
+import { coversDate, normalizePeriod } from '@/lib/admin/jobPeriod';
+import { FieldJob, FieldJobInput, LEGACY_SITE_ITEMS, SITE_ITEMS, WorkItemId } from '@/lib/admin/types';
+import { normalizeWorkItems, primaryWorkMethod, workItemLabel } from '@/lib/admin/workItems';
 import { compareJobs, findTimeOverlaps } from '@/lib/admin/scheduleOrder';
 import { naverDirectionsUrl, naverMapOpenUrl } from '@/lib/admin/naverMap';
-import PlaceSearch from '@/components/admin/PlaceSearch';
+import LocationFields from '@/components/admin/LocationFields';
+import { accuracyGrade } from '@/lib/admin/geo';
 import { AdminWeatherPoint, AdminWeatherResponse } from '@/lib/weather/types';
 import JobWeather from '@/components/admin/JobWeather';
 import { PhotoBoard } from '@/components/admin/PhotoManager';
@@ -16,10 +19,21 @@ type Mode = 'today' | 'jobs' | 'schedule' | 'photos' | 'completed';
 
 const EMPTY = (today: string): FieldJobInput => ({
   workDate: today,
+  endDate: today,
+  excludedDates: [],
   region: '',
   addressDetail: '',
+  locationNote: '',
+  latitude: null,
+  longitude: null,
+  locationAccuracyM: null,
   siteName: '',
+  clientName: '',
+  contactPhone: '',
   method: 'fusion',
+  workItems: ['fusion'],
+  siteMethod: 'fusion',
+  methodDetail: '',
   status: 'scheduled',
   naverMapUrl: '',
   internalMemo: '',
@@ -30,10 +44,122 @@ const EMPTY = (today: string): FieldJobInput => ({
 });
 
 const inputClass =
-  'w-full rounded-xl border border-white/10 bg-[#020617] px-3 py-3 text-sm text-white outline-none focus:border-[#22C55E]';
+  'w-full rounded-xl border border-white/10 bg-[#0F172A] px-3 py-2.5 text-base text-white outline-none focus:border-[#22C55E]';
 
-function methodLabel(id: FieldJob['method']) {
-  return WORK_METHODS.find((item) => item.id === id)?.label ?? id;
+function methodLabel(job: Pick<FieldJob, 'workItems' | 'method' | 'methodDetail'>) {
+  const items = job.workItems?.length ? job.workItems : [job.method];
+  return items.map((id) => (id === 'other' && job.methodDetail ? `기타 ${job.methodDetail}` : workItemLabel(id))).join(', ');
+}
+
+function withItems(workItems: WorkItemId[], methodDetail: string): Pick<FieldJobInput, 'workItems' | 'method' | 'siteMethod' | 'methodDetail'> {
+  const items = normalizeWorkItems(workItems);
+  return {
+    workItems: items,
+    method: primaryWorkMethod(items),
+    siteMethod: items[0] ?? 'other',
+    methodDetail: items.includes('other') ? methodDetail : '',
+  };
+}
+
+function locationText(region: string, address: string): string {
+  if (!address) return region;
+  if (!region || address.includes(region)) return address;
+  return `${region} ${address}`;
+}
+
+function jobToInput(job: FieldJob, status: FieldJob['status'] = job.status): FieldJobInput {
+  return {
+    workDate: job.workDate,
+    endDate: job.endDate || job.workDate,
+    excludedDates: job.excludedDates ?? [],
+    region: job.region,
+    addressDetail: locationText(job.region, job.addressDetail),
+    locationNote: job.locationNote ?? '',
+    latitude: job.latitude ?? null,
+    longitude: job.longitude ?? null,
+    locationAccuracyM: job.locationAccuracyM ?? null,
+    siteName: job.siteName,
+    clientName: job.clientName ?? '',
+    contactPhone: job.contactPhone ?? '',
+    ...withItems(job.workItems?.length ? job.workItems : [job.method], job.methodDetail ?? ''),
+    status,
+    naverMapUrl: job.naverMapUrl ?? '',
+    internalMemo: job.internalMemo ?? '',
+    isPublic: job.isPublic,
+    startTime: job.startTime ?? '',
+    endTime: job.endTime ?? '',
+    workOrder: job.workOrder || 1,
+  };
+}
+
+function koreaStamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
+function splitClock(value: string): { meridiem: '' | 'am' | 'pm'; hour: string; minute: string } {
+  if (!/^\d{2}:\d{2}$/.test(value)) return { meridiem: '', hour: '', minute: '00' };
+  const hour24 = Number(value.slice(0, 2));
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return { meridiem: hour24 < 12 ? 'am' : 'pm', hour: String(hour12), minute: value.slice(3) };
+}
+
+function joinClock(meridiem: 'am' | 'pm', hour: string, minute: string): string {
+  const hour12 = Number(hour);
+  const hour24 = meridiem === 'pm' ? (hour12 % 12) + 12 : hour12 % 12;
+  return `${String(hour24).padStart(2, '0')}:${minute.padStart(2, '0')}`;
+}
+
+function periodText(start: string, end: string, excluded: string[]): string {
+  try {
+    const period = normalizePeriod(start, end || start, excluded);
+    if (period.spanDays === period.workDays) return `전체 ${period.spanDays}일 · 시공 예정 ${period.workDays}일`;
+    return `전체 ${period.spanDays}일 · 시공 제외 ${period.excludedDates.length}일 · 시공 예정 ${period.workDays}일`;
+  } catch (error) {
+    return error instanceof Error ? error.message : '';
+  }
+}
+
+function StartTimeField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const clock = splitClock(value);
+  const apply = (meridiem: '' | 'am' | 'pm', hour: string, minute: string) => {
+    if (!meridiem || !hour) {
+      onChange('');
+      return;
+    }
+    onChange(joinClock(meridiem, hour, minute || '00'));
+  };
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="text-xs font-bold text-white/55">2. 시작 시간</legend>
+      <div className="grid grid-cols-3 gap-2">
+        <select className={inputClass} value={clock.meridiem} aria-label="오전 오후" onChange={(event) => apply(event.target.value as '' | 'am' | 'pm', clock.hour || '8', clock.minute || '00')}>
+          <option value="">미정</option>
+          <option value="am">오전</option>
+          <option value="pm">오후</option>
+        </select>
+        <select className={inputClass} value={clock.hour} aria-label="시" disabled={!clock.meridiem} onChange={(event) => apply(clock.meridiem, event.target.value, clock.minute || '00')}>
+          <option value="">시</option>
+          {Array.from({ length: 12 }, (_, index) => String(index + 1)).map((hour) => <option key={hour} value={hour}>{hour}시</option>)}
+        </select>
+        <select className={inputClass} value={clock.minute} aria-label="분" disabled={!clock.meridiem} onChange={(event) => apply(clock.meridiem || 'am', clock.hour || '8', event.target.value)}>
+          {['00', '10', '20', '30', '40', '50'].concat(clock.minute && !['00', '10', '20', '30', '40', '50'].includes(clock.minute) ? [clock.minute] : []).sort().map((minute) => (
+            <option key={minute} value={minute}>{minute}분</option>
+          ))}
+        </select>
+      </div>
+      <p className="mt-1 text-[11px] text-white/45">{value ? `${value} (24시간)` : '시작 시간 미정'}</p>
+    </fieldset>
+  );
 }
 
 export default function FieldManager({ mode }: { mode: Mode }) {
@@ -49,6 +175,7 @@ export default function FieldManager({ mode }: { mode: Mode }) {
   const [weatherNotice, setWeatherNotice] = useState<string | null>(null);
   const [photoJobId, setPhotoJobId] = useState<string | null>(null);
   const [orderReady, setOrderReady] = useState(true);
+  const [excludeDraft, setExcludeDraft] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -84,20 +211,7 @@ export default function FieldManager({ mode }: { mode: Mode }) {
             if (pending) {
               sessionStorage.removeItem('field-admin-edit');
               setEditingId(pending.id);
-              setForm({
-                workDate: pending.workDate,
-                region: pending.region,
-                addressDetail: pending.addressDetail,
-                siteName: pending.siteName,
-                method: pending.method,
-                status: pending.status,
-                naverMapUrl: pending.naverMapUrl ?? '',
-                internalMemo: pending.internalMemo ?? '',
-                isPublic: pending.isPublic,
-                startTime: pending.startTime ?? '',
-                endTime: pending.endTime ?? '',
-                workOrder: pending.workOrder || 1,
-              });
+              setForm(jobToInput(pending));
             }
           }
         }
@@ -150,26 +264,26 @@ export default function FieldManager({ mode }: { mode: Mode }) {
     };
   }, [jobs, loading, mode]);
 
-  const todayJobs = jobs.filter((job) => job.workDate === today).sort(compareJobs);
+  const todayJobs = jobs.filter((job) => coversDate(job.workDate, job.endDate, job.excludedDates, today)).sort(compareJobs);
   const upcomingJobs = jobs
-    .filter((job) => job.workDate >= today && job.status !== 'closed')
+    .filter((job) => job.workDate >= today && (job.endDate || job.workDate) >= today && job.status !== 'closed')
     .sort(compareJobs);
   const completedJobs = jobs.filter((job) => job.status === 'closed').sort(compareJobs);
 
   const visibleJobs =
     mode === 'today' ? todayJobs : mode === 'completed' ? completedJobs : mode === 'schedule' ? upcomingJobs : jobs;
 
-  const overlapWarnings = findTimeOverlaps(jobs, {
-    id: editingId,
-    siteName: form.siteName || '이 현장',
-    workDate: form.workDate,
-    startTime: form.startTime || null,
-    endTime: form.endTime || null,
-    workOrder: form.workOrder,
-  });
-
   const update = (key: keyof FieldJobInput, value: string | boolean) => {
     setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const toggleWorkItem = (id: WorkItemId) => {
+    setForm((current) => {
+      const next = current.workItems.includes(id)
+        ? current.workItems.filter((item) => item !== id)
+        : [...current.workItems, id];
+      return { ...current, ...withItems(next, current.methodDetail) };
+    });
   };
 
   const pasteMapLink = async () => {
@@ -189,20 +303,7 @@ export default function FieldManager({ mode }: { mode: Mode }) {
       return;
     }
     setEditingId(job.id);
-    setForm({
-      workDate: job.workDate,
-      region: job.region,
-      addressDetail: job.addressDetail,
-      siteName: job.siteName,
-      method: job.method,
-      status: job.status,
-      naverMapUrl: job.naverMapUrl ?? '',
-      internalMemo: job.internalMemo ?? '',
-      isPublic: job.isPublic,
-      startTime: job.startTime ?? '',
-      endTime: job.endTime ?? '',
-      workOrder: job.workOrder || 1,
-    });
+    setForm(jobToInput(job));
     setMessage('');
   };
 
@@ -244,20 +345,7 @@ export default function FieldManager({ mode }: { mode: Mode }) {
     const response = await fetch(`/api/admin/jobs/${job.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        workDate: job.workDate,
-        region: job.region,
-        addressDetail: job.addressDetail,
-        siteName: job.siteName,
-        method: job.method,
-        status: 'closed',
-        naverMapUrl: job.naverMapUrl ?? '',
-        internalMemo: job.internalMemo ?? '',
-        isPublic: job.isPublic,
-        startTime: job.startTime ?? '',
-        endTime: job.endTime ?? '',
-        workOrder: job.workOrder,
-      }),
+      body: JSON.stringify(jobToInput(job, 'closed')),
     });
     const data = await response.json();
     if (!response.ok) {
@@ -321,13 +409,12 @@ export default function FieldManager({ mode }: { mode: Mode }) {
 
       {mode === 'jobs' && (
         <form
-          className="space-y-3 rounded-3xl border border-white/10 bg-[#020617] p-4"
+          className="space-y-2.5 rounded-2xl border border-white/10 bg-[#020617] p-3"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
           }}
         >
-          <PlaceSearch />
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-black">{editingId ? '현장 수정' : '현장 등록'}</h2>
             {editingId && (
@@ -337,97 +424,148 @@ export default function FieldManager({ mode }: { mode: Mode }) {
                 onClick={() => {
                   setEditingId(null);
                   setForm(EMPTY(today));
+                  setExcludeDraft('');
                 }}
               >
                 새로 등록
               </button>
             )}
           </div>
-          <label className="block text-xs font-bold text-white/50">
-            시공 날짜
-            <input
-              className={`${inputClass} mt-1`}
-              type="date"
-              value={form.workDate}
-              onChange={(event) => {
-                const workDate = event.target.value;
-                const nextOrder = editingId ? form.workOrder : jobs.filter((job) => job.workDate === workDate && job.id !== editingId).length + 1;
-                setForm((current) => ({ ...current, workDate, workOrder: nextOrder }));
-              }}
-              required
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block text-xs font-bold text-white/50">
-              시작 시간 <span className="text-white/30">선택</span>
-              <input className={`${inputClass} mt-1`} type="time" value={form.startTime} onChange={(event) => update('startTime', event.target.value)} />
-            </label>
-            <label className="block text-xs font-bold text-white/50">
-              종료 시간 <span className="text-white/30">선택</span>
-              <input className={`${inputClass} mt-1`} type="time" value={form.endTime} onChange={(event) => update('endTime', event.target.value)} />
-            </label>
-          </div>
-          <p className="text-[11px] leading-relaxed text-white/40">시간은 한국 표준시입니다. 비워 두면 시간 없이 등록됩니다.</p>
-          {overlapWarnings.length > 0 && (
-            <p className="rounded-xl border border-[#FACC15]/30 bg-[#FACC15]/10 px-3 py-2 text-xs leading-relaxed text-[#FDE68A]">
-              {overlapWarnings[0]}
-            </p>
-          )}
-          <label className="block text-xs font-bold text-white/50">
-            작업 순서
-            <input
-              className={`${inputClass} mt-1`}
-              type="number"
-              min={1}
-              max={30}
-              value={form.workOrder}
-              onChange={(event) => setForm((current) => ({ ...current, workOrder: Number(event.target.value) || 0 }))}
-            />
-          </label>
-          <p className="text-[11px] leading-relaxed text-white/40">같은 날짜에 다른 지역 현장을 추가할 수 있습니다. 1차가 첫 작업입니다.</p>
-          <label className="block text-xs font-bold text-white/50">
-            시공 지역 (시·군·구)
-            <input className={`${inputClass} mt-1`} value={form.region} onChange={(event) => update('region', event.target.value)} placeholder="경기도 용인시 기흥구" required />
-          </label>
-          <label className="block text-xs font-bold text-white/50">
-            상세 주소 <span className="text-[#FACC15]">관리자 전용</span>
-            <input className={`${inputClass} mt-1`} value={form.addressDetail} onChange={(event) => update('addressDetail', event.target.value)} placeholder="동, 도로명, 상세 위치" />
-          </label>
-          <label className="block text-xs font-bold text-white/50">
-            현장명 <span className="text-[#FACC15]">관리자 전용</span>
-            <input className={`${inputClass} mt-1`} value={form.siteName} onChange={(event) => update('siteName', event.target.value)} required />
-          </label>
-          <label className="block text-xs font-bold text-white/50">
-            시공 공법
-            <select className={`${inputClass} mt-1`} value={form.method} onChange={(event) => update('method', event.target.value)}>
-              {WORK_METHODS.map((item) => (
-                <option key={item.id} value={item.id}>{item.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="block text-xs font-bold text-white/50">
-            일정 상태
-            <select className={`${inputClass} mt-1`} value={form.status} onChange={(event) => update('status', event.target.value)}>
-              {(['available', 'scheduled', 'coordinating', 'closed'] as const).map((status) => (
-                <option key={status} value={status}>{SCHEDULE_STATUS_META[status].label}</option>
-              ))}
-            </select>
-          </label>
-          <div>
-            <div className="mb-1 flex items-center justify-between text-xs font-bold text-white/50">
-              <span>네이버 지도 링크 <span className="text-[#FACC15]">관리자 전용</span></span>
-              <button type="button" onClick={() => void pasteMapLink()} className="text-[#22C55E]">붙여넣기</button>
+          <p className="rounded-xl bg-white/5 px-3 py-2 text-xs leading-relaxed text-white/70">내부 정보. 현장명, 업체, 연락처, 주소, 좌표, 시공 항목, 특이사항은 홈페이지에 공개되지 않습니다.</p>
+          <fieldset className="space-y-1.5">
+            <legend className="text-xs font-bold text-white/55">1. 시공 기간</legend>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[11px] font-bold text-white/45">
+                시작일
+                <input
+                  className={`${inputClass} mt-1`}
+                  type="date"
+                  value={form.workDate}
+                  onChange={(event) => {
+                    const workDate = event.target.value;
+                    setForm((current) => {
+                      const endDate = !current.endDate || current.endDate === current.workDate || current.endDate < workDate ? workDate : current.endDate;
+                      return {
+                        ...current,
+                        workDate,
+                        endDate,
+                        excludedDates: current.excludedDates.filter((date) => date >= workDate && date <= endDate),
+                      };
+                    });
+                  }}
+                  required
+                />
+              </label>
+              <label className="text-[11px] font-bold text-white/45">
+                종료일
+                <input
+                  className={`${inputClass} mt-1`}
+                  type="date"
+                  min={form.workDate}
+                  value={form.endDate}
+                  onChange={(event) => {
+                    const endDate = event.target.value < form.workDate ? form.workDate : event.target.value;
+                    setForm((current) => ({
+                      ...current,
+                      endDate,
+                      excludedDates: current.excludedDates.filter((date) => date >= current.workDate && date <= endDate),
+                    }));
+                  }}
+                  required
+                />
+              </label>
             </div>
-            <input className={inputClass} value={form.naverMapUrl} onChange={(event) => update('naverMapUrl', event.target.value)} placeholder="https://map.naver.com/..." />
-            <MapActions name={form.siteName} address={form.addressDetail} mapUrl={form.naverMapUrl} />
-          </div>
-          <label className="block text-xs font-bold text-white/50">
-            내부 메모 <span className="text-[#FACC15]">관리자 전용</span>
-            <textarea className={`${inputClass} mt-1 min-h-24`} value={form.internalMemo} onChange={(event) => update('internalMemo', event.target.value)} />
+            <p className="text-sm font-bold text-[#86EFAC]">{periodText(form.workDate, form.endDate, form.excludedDates)}</p>
+            <div className="flex gap-2">
+              <input className={inputClass} type="date" min={form.workDate} max={form.endDate} value={excludeDraft} onChange={(event) => setExcludeDraft(event.target.value)} aria-label="시공 제외일" />
+              <button
+                type="button"
+                className="shrink-0 rounded-xl border border-white/15 px-3 text-xs font-black"
+                onClick={() => {
+                  if (!excludeDraft || excludeDraft < form.workDate || excludeDraft > form.endDate) {
+                    setMessage('시공 제외일은 시작일과 종료일 사이로 선택하세요.');
+                    return;
+                  }
+                  setForm((current) => ({
+                    ...current,
+                    excludedDates: current.excludedDates.includes(excludeDraft) ? current.excludedDates : [...current.excludedDates, excludeDraft].sort(),
+                  }));
+                  setExcludeDraft('');
+                  setMessage('');
+                }}
+              >
+                제외일 추가
+              </button>
+            </div>
+            {form.excludedDates.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {form.excludedDates.map((date) => (
+                  <button key={date} type="button" className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold" onClick={() => setForm((current) => ({ ...current, excludedDates: current.excludedDates.filter((item) => item !== date) }))}>
+                    {date} 제외 해제
+                  </button>
+                ))}
+              </div>
+            )}
+          </fieldset>
+          <StartTimeField value={form.startTime} onChange={(startTime) => update('startTime', startTime)} />
+          <label className="block space-y-1 text-xs font-bold text-white/55">
+            3. 현장명
+            <input className={inputClass} value={form.siteName} onChange={(event) => update('siteName', event.target.value)} required />
           </label>
-          <label className="flex items-start gap-2 text-sm leading-relaxed text-white/75">
-            <input type="checkbox" checked={form.isPublic} onChange={(event) => update('isPublic', event.target.checked)} className="mt-1" />
-            <span>홈페이지에 공개. 공개해도 날짜, 시·군·구, 상태만 나가며 주소, 현장명, 메모, 지도 링크, 사진, 작업 시간과 순서는 포함되지 않습니다.</span>
+          <label className="block space-y-1 text-xs font-bold text-white/55">
+            4. 업체명 또는 담당자명
+            <input className={inputClass} value={form.clientName} maxLength={80} onChange={(event) => update('clientName', event.target.value)} />
+          </label>
+          <label className="block space-y-1 text-xs font-bold text-white/55">
+            5. 연락처
+            <input className={inputClass} inputMode="tel" autoComplete="tel" value={form.contactPhone} maxLength={20} onChange={(event) => update('contactPhone', event.target.value)} placeholder="010-0000-0000" />
+          </label>
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold text-white/55">6. 현장 위치</p>
+            <LocationFields
+              address={form.addressDetail}
+              detail={form.locationNote}
+              latitude={form.latitude}
+              longitude={form.longitude}
+              accuracy={form.locationAccuracyM}
+              mapUrl={form.naverMapUrl}
+              siteName={form.siteName}
+              onAddress={(addressDetail) => setForm((current) => ({ ...current, addressDetail, region: extractSiGunGu(addressDetail) ?? '' }))}
+              onDetail={(locationNote) => update('locationNote', locationNote)}
+              onConfirm={(fix) => setForm((current) => ({ ...current, latitude: fix.latitude, longitude: fix.longitude, locationAccuracyM: fix.accuracy }))}
+              onClear={() => setForm((current) => ({ ...current, latitude: null, longitude: null, locationAccuracyM: null }))}
+              onMapUrl={(naverMapUrl) => update('naverMapUrl', naverMapUrl)}
+              onPasteMap={() => void pasteMapLink()}
+            />
+          </div>
+          <fieldset className="space-y-1.5">
+            <legend className="text-xs font-bold text-white/55">7. 시공 항목</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {LEGACY_SITE_ITEMS.filter((item) => form.workItems.includes(item.id)).map((item) => (
+                <button key={item.id} type="button" aria-pressed="true" className="rounded-xl border-2 border-[#22C55E] bg-[#22C55E]/10 px-3 py-2.5 text-left text-sm font-bold" onClick={() => toggleWorkItem(item.id)}>
+                  {item.label}
+                </button>
+              ))}
+              {SITE_ITEMS.map((item) => {
+                const selected = form.workItems.includes(item.id);
+                return (
+                  <button key={item.id} type="button" aria-pressed={selected} className={`rounded-xl border-2 px-3 py-2.5 text-left text-sm font-bold ${selected ? 'border-[#22C55E] bg-[#22C55E]/10 text-white' : 'border-white/10 text-white/80'}`} onClick={() => toggleWorkItem(item.id)}>
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+            {form.workItems.includes('other') && (
+              <input className={inputClass} value={form.methodDetail} maxLength={80} onChange={(event) => update('methodDetail', event.target.value)} placeholder="기타 항목 직접 입력" aria-label="기타 항목" />
+            )}
+          </fieldset>
+          <label className="block space-y-1 text-xs font-bold text-white/55">
+            8. 현장 특이사항
+            <textarea className={`${inputClass} min-h-20`} value={form.internalMemo} onChange={(event) => update('internalMemo', event.target.value)} placeholder="현장 전달사항, 작업 시 유의사항" />
+          </label>
+          <label className="flex items-start gap-2 text-sm leading-snug text-white/75">
+            <input type="checkbox" checked={form.isPublic} onChange={(event) => update('isPublic', event.target.checked)} className="mt-0.5" />
+            <span>홈페이지에 시공 기간과 시·군·구만 공개</span>
           </label>
           <button type="submit" className="w-full rounded-xl bg-[#22C55E] py-3 text-sm font-black text-[#020617]">
             {editingId ? '수정 저장' : '현장 저장'}
@@ -450,19 +588,17 @@ export default function FieldManager({ mode }: { mode: Mode }) {
   );
 }
 
-function MapActions({ name, address, mapUrl }: { name: string; address: string; mapUrl: string }) {
+function MapActions({ name, address, mapUrl, latitude, longitude }: { name: string; address: string; mapUrl: string; latitude?: number | null; longitude?: number | null }) {
   const query = [name, address].filter(Boolean).join(' ');
-  if (!query && !mapUrl) return null;
-  const openUrl = mapUrl || naverMapOpenUrl(query);
-  const directionsUrl = naverDirectionsUrl(query || name);
+  if (!query && !mapUrl && (latitude == null || longitude == null)) return null;
+  const openUrl = mapUrl || (query ? naverMapOpenUrl(query) : '');
+  const directionsUrl = latitude != null && longitude != null
+    ? naverDirectionsUrl(query || name || '현장', String(longitude), String(latitude))
+    : naverDirectionsUrl(query || name);
   return (
     <div className="mt-2 flex flex-wrap gap-2">
-      <a href={openUrl} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-white/10 px-2.5 py-2 text-[11px] font-bold">
-        지도 열기
-      </a>
-      <a href={directionsUrl} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-white/10 px-2.5 py-2 text-[11px] font-bold">
-        길찾기
-      </a>
+      {openUrl && <a href={openUrl} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-white/10 px-2.5 py-2 text-[11px] font-bold">지도 열기</a>}
+      {directionsUrl && <a href={directionsUrl} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-white/10 px-2.5 py-2 text-[11px] font-bold">길찾기</a>}
     </div>
   );
 }
@@ -523,13 +659,26 @@ function JobList({
           <li key={job.id} className="rounded-2xl border border-white/10 bg-[#020617] p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-bold text-white/40">{job.workOrder}차{job.startTime && job.endTime ? ` · ${job.startTime}–${job.endTime}` : ' · 시간 미정'}</p>
+                <p className="text-xs font-bold text-white/40">{job.workDate === (job.endDate || job.workDate) ? job.workDate : `${job.workDate} ~ ${job.endDate}`}</p>
                 <p className="mt-1 font-black">{job.siteName}</p>
                 <p className="text-sm text-white/70">{job.region}</p>
+                <p className="text-[11px] text-white/45">{periodText(job.workDate, job.endDate || job.workDate, job.excludedDates ?? [])}{job.startTime ? ` · 시작 ${job.startTime}` : ' · 시작 시간 미정'}</p>
               </div>
               <span className={`rounded-full px-2 py-1 text-[11px] font-black ${status.badgeClass}`}>{status.label}</span>
             </div>
-            <p className="mt-2 text-xs text-white/45">{methodLabel(job.method)} · {job.isPublic ? '홈페이지 공개' : '비공개'}</p>
+            <p className="mt-2 text-xs text-white/45">{methodLabel(job)} · {job.isPublic ? '홈페이지 공개' : '비공개'}</p>
+            {job.locationNote && <p className="mt-1 text-xs text-white/55">상세 위치 {job.locationNote}</p>}
+            {job.latitude != null && job.longitude != null && (
+              <p className="mt-1 text-xs text-white/55">위치 확정{job.locationAccuracyM == null ? '' : ` · 오차 ${Math.round(job.locationAccuracyM)}m · ${accuracyGrade(job.locationAccuracyM)}`}</p>
+            )}
+            {job.clientName && <p className="mt-1 text-xs text-white/60">{job.clientName}</p>}
+            {job.contactPhone && <a href={`tel:${job.contactPhone.replace(/[^\d+]/g, '')}`} className="mt-1 inline-block text-sm font-bold text-[#86EFAC]">{job.contactPhone}</a>}
+            <p className="mt-2 text-[11px] leading-relaxed text-white/40">
+              {job.createdByName ? `등록 ${job.createdByName}` : '등록자 없음'}
+              {job.createdAt ? ` · ${koreaStamp(job.createdAt)}` : ''}
+              {job.updatedByName ? ` · 수정 ${job.updatedByName} ${koreaStamp(job.updatedAt)}` : ''}
+            </p>
+            <p className="text-[11px] text-white/35">종료 시간 {job.endTime || '없음'} · 작업 순서 {job.workOrder}차. 등록 화면과 별도로 순서를 바꿀 수 있습니다.</p>
             {overlap[0] && <p className="mt-2 text-[11px] leading-relaxed text-[#FDE68A]">{overlap[0]}</p>}
             {showPrivate && (
               <div className="mt-3 space-y-1 text-xs leading-relaxed text-white/55">
@@ -539,7 +688,7 @@ function JobList({
               </div>
             )}
             <JobWeather point={weatherByKey[`${job.workDate}|${job.region.trim()}`]} />
-            <MapActions name={job.siteName} address={job.addressDetail} mapUrl={job.naverMapUrl ?? ''} />
+            <MapActions name={job.siteName} address={job.addressDetail} mapUrl={job.naverMapUrl ?? ''} latitude={job.latitude} longitude={job.longitude} />
             <div className="mt-3 flex flex-wrap gap-2">
               {onMove && <button type="button" disabled={index === 0} onClick={() => onMove(job, 'up')} className="rounded-lg border border-white/10 px-3 py-2 text-xs font-bold disabled:opacity-30">위로</button>}
               {onMove && <button type="button" disabled={index === list.length - 1} onClick={() => onMove(job, 'down')} className="rounded-lg border border-white/10 px-3 py-2 text-xs font-bold disabled:opacity-30">아래로</button>}

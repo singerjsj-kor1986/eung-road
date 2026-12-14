@@ -31,7 +31,10 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await createFieldJob(parseFieldJobInput(await request.json()));
+    const result = await createFieldJob(parseFieldJobInput(await request.json()), {
+      staffId: auth.actor.staffId,
+      name: auth.actor.name,
+    });
     return NextResponse.json({ ok: true, job: result.job, warnings: result.warnings }, { status: 201 });
   } catch (error) {
     return adminError(error instanceof Error ? error.message : '현장을 저장하지 못했습니다.', 400);

@@ -5,6 +5,7 @@ import {
   ActiveScheduleStatus,
   LEGEND_STATUS_ORDER,
   SCHEDULE_STATUS_META,
+  ScheduleDisplayStatus,
   ScheduleFeedResult,
   WorkScheduleItem,
 } from '@/lib/schedule/types';
@@ -12,7 +13,6 @@ import {
   buildMonthCalendarCells,
   extractSiGunGu,
   formatKoreanDate,
-  formatShortKoreanDate,
   getKoreaTodayKey,
   parseDateKey,
   resolveDaySchedule,
@@ -27,6 +27,39 @@ const KAKAO_CHAT_URL = 'https://open.kakao.com/o/sv4661ui';
 const PHONE_NUMBER = '010-8339-6557';
 const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'] as const;
 const PUBLIC_STATUSES = new Set<ActiveScheduleStatus>(['available', 'scheduled', 'coordinating', 'closed']);
+
+const HOME_STATUS_SURFACE: Record<ScheduleDisplayStatus, { badgeClass: string; cellAccentClass: string; cellTextClass: string }> = {
+  available: {
+    badgeClass: 'bg-[#DCFCE7] text-[#15803D] border border-[#BBF7D0]',
+    cellAccentClass: 'border-[#BBF7D0] bg-[#F0FDF4] hover:border-[#15803D]',
+    cellTextClass: 'text-[#15803D]',
+  },
+  scheduled: {
+    badgeClass: 'bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE]',
+    cellAccentClass: 'border-[#BFDBFE] bg-[#EFF6FF] hover:border-[#1D4ED8]',
+    cellTextClass: 'text-[#1D4ED8]',
+  },
+  coordinating: {
+    badgeClass: 'bg-[#FEF9C3] text-[#A16207] border border-[#FDE68A]',
+    cellAccentClass: 'border-[#FDE68A] bg-[#FEFCE8] hover:border-[#CA8A04]',
+    cellTextClass: 'text-[#A16207]',
+  },
+  closed: {
+    badgeClass: 'bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA]',
+    cellAccentClass: 'border-[#FECACA] bg-[#FEF2F2] hover:border-[#DC2626]',
+    cellTextClass: 'text-[#B91C1C]',
+  },
+  past: {
+    badgeClass: 'bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0]',
+    cellAccentClass: 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#CBD5E1]',
+    cellTextClass: 'text-[#64748B]',
+  },
+  unconfirmed: {
+    badgeClass: 'bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0]',
+    cellAccentClass: 'border-[#E2E8F0] bg-white hover:border-[#15803D]',
+    cellTextClass: 'text-[#64748B]',
+  },
+};
 
 const emptyFeed: ScheduleFeedResult = {
   isConnected: false,
@@ -60,6 +93,7 @@ export default function WorkScheduleSection() {
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
 
   const [monthlyFeed, setMonthlyFeed] = useState<ScheduleFeedResult>(emptyFeed);
+  const [privateDates, setPrivateDates] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [weather, setWeather] = useState<PublicWeatherResponse | null>(null);
@@ -77,6 +111,7 @@ export default function WorkScheduleSection() {
         if (!response.ok || !data?.connected) {
           setLoadError('일정 정보를 불러오지 못했습니다. 잠시 후 다시 확인해 주세요.');
           setMonthlyFeed(emptyFeed);
+          setPrivateDates([]);
           return;
         }
 
@@ -90,12 +125,17 @@ export default function WorkScheduleSection() {
           lastSyncedAt: new Date().toISOString(),
           items,
         };
+        const hiddenDates = Array.isArray(data.privateDates)
+          ? data.privateDates.filter((date: unknown): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))
+          : [];
         setLoadError(null);
+        setPrivateDates(hiddenDates);
         setMonthlyFeed(feed);
       } catch {
         if (!isCancelled) {
           setLoadError('일정 정보를 불러오지 못했습니다. 잠시 후 다시 확인해 주세요.');
           setMonthlyFeed(emptyFeed);
+          setPrivateDates([]);
         }
       } finally {
         if (!isCancelled) setIsLoading(false);
@@ -175,16 +215,25 @@ export default function WorkScheduleSection() {
     return map;
   }, [weather]);
 
+  const scheduleRegionsForDate = (dateKey: string): string[] => {
+    if (!monthlyFeed.isConnected) return [];
+    return uniquePublicRegions(monthlyFeed.items.filter((item) => item.date === dateKey));
+  };
+
   const regionsForDate = (dateKey: string): string[] => {
-    if (!monthlyFeed.isConnected || dateKey < todayKey) return [];
-    const regions = [...new Set(
-      monthlyFeed.items
-        .filter((item) => item.date === dateKey)
-        .map((item) => extractSiGunGu(item.region))
-        .filter((region): region is string => Boolean(region))
-    )];
+    if (dateKey < todayKey) return [];
+    const regions = scheduleRegionsForDate(dateKey);
     return regions.length > 0 ? regions : [DEFAULT_WEATHER_REGION];
   };
+
+  const selectedWeatherRegions = scheduleRegionsForDate(selectedDateKey).length > 0
+    ? scheduleRegionsForDate(selectedDateKey)
+    : selectedDateKey >= todayKey
+      ? [DEFAULT_WEATHER_REGION]
+      : [];
+
+  const privateDateSet = useMemo(() => new Set(privateDates), [privateDates]);
+  const scheduleReady = monthlyFeed.isConnected && !loadError;
 
   const selectedResolved = useMemo(
     () =>
@@ -192,9 +241,10 @@ export default function WorkScheduleSection() {
         selectedDateKey,
         todayKey,
         itemsByDate,
-        monthlyFeed.isConnected
+        scheduleReady,
+        privateDateSet
       ),
-    [selectedDateKey, todayKey, itemsByDate, monthlyFeed.isConnected]
+    [selectedDateKey, todayKey, itemsByDate, scheduleReady, privateDateSet]
   );
 
   const selectedMeta = SCHEDULE_STATUS_META[selectedResolved.status];
@@ -239,7 +289,6 @@ export default function WorkScheduleSection() {
     viewYear === initialToday.year && viewMonth === initialToday.month;
 
   const selectedRegionRows = publicRegionRows(selectedDayItems);
-  const upcomingDates = [...new Set(monthlyFeed.items.filter((item) => item.date >= todayKey).map((item) => item.date))].sort().slice(0, 5);
 
   const selectedRegionDisplay = (() => {
     if (selectedRegionRows.length > 1) {
@@ -252,11 +301,14 @@ export default function WorkScheduleSection() {
     if (selectedResolved.status === 'past') {
       return '종료된 일정';
     }
-    if (!monthlyFeed.isConnected) {
+    if (!scheduleReady) {
       return '일정 확인 필요';
     }
     if (selectedResolved.status === 'available') {
       return '전 지역 시공 문의 가능';
+    }
+    if (selectedResolved.status === 'coordinating') {
+      return '공개된 시공 지역 없음';
     }
     return '일정 확인 필요';
   })();
@@ -264,40 +316,30 @@ export default function WorkScheduleSection() {
   return (
     <section
       id="schedule"
-      className="relative scroll-mt-16 md:scroll-mt-20 lg:scroll-mt-[4.75rem] py-16 md:py-24 lg:pt-[4.75rem] lg:pb-20 px-4 md:px-12 bg-[#0F172A] border-t border-white/5 lg:border-t-0 overflow-hidden"
+      className="relative scroll-mt-16 md:scroll-mt-20 lg:scroll-mt-[4.75rem] py-16 md:py-24 lg:pt-[4.75rem] lg:pb-20 px-4 md:px-12 bg-[#F4F6F8] overflow-hidden"
     >
-      {/* 은은한 배경 포인트 (기존 네이비·그린 톤 유지) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 right-0 w-72 h-72 md:w-96 md:h-96 bg-[#22C55E]/[0.04] rounded-full blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-0 -left-24 w-72 h-72 bg-[#22C55E]/[0.03] rounded-full blur-3xl"
-      />
-
       <div className="max-w-7xl mx-auto relative z-10">
         {/* 섹션 헤더 */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8 md:mb-12">
           <div>
             <div className="inline-flex items-center gap-3 mb-2">
-              <span className="w-8 h-[1px] bg-[#22C55E]" />
-              <span className="text-[#22C55E] text-[10px] font-black tracking-[0.5em] uppercase">
+              <span className="w-8 h-[1px] bg-[#15803D]" />
+              <span className="text-[#15803D] text-[10px] font-black tracking-[0.5em] uppercase">
                 WORK SCHEDULE
               </span>
             </div>
-            <h2 className="text-2xl md:text-4xl font-black text-white tracking-tight">
+            <h2 className="text-2xl md:text-4xl font-black text-[#172B42] tracking-tight">
               실시간 시공 일정
             </h2>
-            <p className="text-white/50 text-xs sm:text-sm md:text-base mt-2 break-keep leading-relaxed">
+            <p className="text-[#64748B] text-xs sm:text-sm md:text-base mt-2 break-keep leading-relaxed">
               월별 시공 일정을 확인하고 원하시는 날짜의 시공 가능 여부를 문의하실 수 있습니다.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 self-start md:self-auto px-3.5 py-2 rounded-full bg-[#020617]/70 border border-white/10 text-[11px] font-bold text-slate-300">
+          <div className="flex items-center gap-2 self-start md:self-auto px-3.5 py-2 rounded-full bg-white border border-[#E2E8F0] text-[11px] font-bold text-[#64748B]">
             <span
               className={`w-2 h-2 rounded-full ${
-                monthlyFeed.isConnected ? 'bg-[#22C55E] animate-pulse' : 'bg-slate-400'
+                monthlyFeed.isConnected ? 'bg-[#15803D]' : 'bg-slate-400'
               }`}
             />
             <span>
@@ -311,23 +353,23 @@ export default function WorkScheduleSection() {
         </div>
 
         {loadError && (
-          <p className="mb-6 rounded-2xl border border-[#FACC15]/30 bg-[#FACC15]/10 px-4 py-3 text-sm leading-relaxed text-[#FDE68A]">
+          <p className="mb-6 rounded-2xl border border-[#FDE68A] bg-[#FEFCE8] px-4 py-3 text-sm leading-relaxed text-[#A16207]">
             {loadError}
           </p>
         )}
 
-        {/* 메인 그리드: 좌측 월별 달력 / 우측 선택일 상세 + 다가오는 일정 */}
+        {/* 모바일: 달력 아래 선택일 상세. PC: 넓은 달력과 우측 선택일 상세 */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
           {/* 좌측: 월별 달력 카드 */}
-          <div className="lg:col-span-7 xl:col-span-8 bg-[#020617]/75 border border-white/10 rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl">
+          <div className="lg:col-span-8 xl:col-span-9 bg-white border border-[#E2E8F0] rounded-3xl p-4 sm:p-6 md:p-8 shadow-sm">
             {/* 달력 상단 컨트롤 */}
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <div className="flex items-center gap-2.5">
-                <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+                <h3 className="text-xl sm:text-2xl font-black text-[#172B42] tracking-tight">
                   {viewYear}년 {viewMonth}월
                 </h3>
                 {isLoading && (
-                  <span className="text-[11px] text-[#22C55E] font-bold animate-pulse">
+                  <span className="text-[11px] text-[#15803D] font-bold">
                     불러오는 중...
                   </span>
                 )}
@@ -339,8 +381,8 @@ export default function WorkScheduleSection() {
                   onClick={handleGoToday}
                   className={`px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
                     isViewingCurrentMonth && selectedDateKey === todayKey
-                      ? 'bg-[#22C55E]/20 border-[#22C55E]/50 text-[#4ADE80]'
-                      : 'bg-white/5 border-white/10 text-white hover:border-[#22C55E] hover:text-[#4ADE80]'
+                      ? 'bg-[#F0FDF4] border-[#15803D] text-[#15803D]'
+                      : 'bg-white border-[#E2E8F0] text-[#172B42] hover:border-[#15803D] hover:text-[#15803D]'
                   }`}
                 >
                   오늘
@@ -349,7 +391,7 @@ export default function WorkScheduleSection() {
                   type="button"
                   onClick={handlePrevMonth}
                   aria-label="이전 달"
-                  className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-xl bg-white/5 border border-white/10 hover:border-[#22C55E]/60 hover:bg-white/10 text-white text-xs font-bold transition-all cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-xl bg-white border border-[#E2E8F0] hover:border-[#15803D] text-[#172B42] text-xs font-bold transition-all cursor-pointer"
                 >
                   <svg
                     width="14"
@@ -369,7 +411,7 @@ export default function WorkScheduleSection() {
                   type="button"
                   onClick={handleNextMonth}
                   aria-label="다음 달"
-                  className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-xl bg-white/5 border border-white/10 hover:border-[#22C55E]/60 hover:bg-white/10 text-white text-xs font-bold transition-all cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-2 rounded-xl bg-white border border-[#E2E8F0] hover:border-[#15803D] text-[#172B42] text-xs font-bold transition-all cursor-pointer"
                 >
                   <span className="hidden sm:inline">다음 달</span>
                   <svg
@@ -388,14 +430,19 @@ export default function WorkScheduleSection() {
               </div>
             </div>
 
+            <p className="mb-4 text-[11px] leading-relaxed text-[#64748B] sm:text-xs">
+              <span className="font-bold text-[#172B42]">기본 날씨 기준: {DEFAULT_WEATHER_REGION}</span>
+              <span className="mt-0.5 block">시공 일정이 있는 날짜는 해당 시공 지역의 기상예보를 사용합니다.</span>
+            </p>
+
             {/* 상태 색상 범례 */}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl bg-white/[0.03] border border-white/5 mb-5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] mb-5">
               {LEGEND_STATUS_ORDER.map((statusKey) => {
                 const meta = SCHEDULE_STATUS_META[statusKey];
                 return (
                   <div
                     key={statusKey}
-                    className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-300"
+                    className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-[#64748B]"
                   >
                     <span className={`w-2.5 h-2.5 rounded-full ${meta.dotClass}`} />
                     <span>{meta.label}</span>
@@ -405,7 +452,7 @@ export default function WorkScheduleSection() {
             </div>
 
             {weather?.reason && (
-              <p className="mb-4 text-[11px] sm:text-xs leading-relaxed text-white/45">
+              <p className="mb-4 text-[11px] sm:text-xs leading-relaxed text-[#64748B]">
                 {weather.reason} 시공 일정은 날씨와 별도로 표시됩니다.
               </p>
             )}
@@ -417,10 +464,10 @@ export default function WorkScheduleSection() {
                   key={label}
                   className={`py-1.5 text-[11px] sm:text-xs font-black tracking-wider ${
                     idx === 0
-                      ? 'text-red-400/80'
+                      ? 'text-[#DC2626]'
                       : idx === 6
-                      ? 'text-sky-400/80'
-                      : 'text-white/45'
+                      ? 'text-[#2563EB]'
+                      : 'text-[#64748B]'
                   }`}
                 >
                   {label}
@@ -435,53 +482,56 @@ export default function WorkScheduleSection() {
                   cell.dateKey,
                   todayKey,
                   itemsByDate,
-                  monthlyFeed.isConnected
+                  scheduleReady,
+                  privateDateSet
                 );
                 const meta = SCHEDULE_STATUS_META[resolved.status];
+                const surface = HOME_STATUS_SURFACE[resolved.status];
                 const isSelected = cell.dateKey === selectedDateKey;
                 const dayRegions = uniquePublicRegions(monthlyFeed.items.filter((item) => item.date === cell.dateKey));
                 const regionLabel = compactRegionLabel(dayRegions);
                 const cellRegions = regionsForDate(cell.dateKey);
                 const cellWeather = cellRegions.length > 0 ? weatherByKey.get(`${cell.dateKey}|${cellRegions[0]}`) : undefined;
+                const extraRegionCount = Math.max(0, cellRegions.length - 1);
                 const cellTemp = cellWeather ? formatTemps(cellWeather.tmin, cellWeather.tmax) : null;
 
                 const dayNumberColor = !cell.isCurrentMonth
-                  ? 'text-white/25'
+                  ? 'text-[#94A3B8]'
                   : resolved.status === 'past'
-                  ? 'text-slate-500'
+                  ? 'text-[#94A3B8]'
                   : cell.dayOfWeek === 0
-                  ? 'text-red-300'
+                  ? 'text-[#DC2626]'
                   : cell.dayOfWeek === 6
-                  ? 'text-sky-300'
-                  : 'text-white';
+                  ? 'text-[#2563EB]'
+                  : 'text-[#172B42]';
 
                 return (
                   <button
                     key={cell.dateKey}
                     type="button"
                     onClick={() => handleSelectDate(cell.dateKey, cell.year, cell.month)}
-                    aria-label={`${formatKoreanDate(cell.dateKey)} - ${meta.label}${cellWeather?.label ? ` - ${cellWeather.label}` : ''}${cellTemp ? ` ${cellTemp}` : ''}`}
+                    aria-label={`${formatKoreanDate(cell.dateKey)} - ${meta.label}${cellWeather?.region ? ` - ${cellWeather.region}` : ''}${cellWeather?.label ? ` ${cellWeather.label}` : ''}${cellTemp ? ` ${cellTemp}` : ''}${extraRegionCount > 0 ? ` - 외 ${extraRegionCount}개 지역 날씨는 선택 후 확인` : ''}`}
                     aria-pressed={isSelected}
                     className={`group relative flex flex-col justify-between p-1.5 sm:p-2.5 min-h-[72px] sm:min-h-[96px] md:min-h-[104px] rounded-xl sm:rounded-2xl border text-left transition-all cursor-pointer ${
-                      meta.cellAccentClass
-                    } ${!cell.isCurrentMonth ? 'opacity-35 hover:opacity-70' : ''} ${
+                      surface.cellAccentClass
+                    } ${!cell.isCurrentMonth ? 'opacity-55 hover:opacity-100' : ''} ${
                       isSelected
-                        ? 'ring-2 ring-[#22C55E] border-[#22C55E] bg-[#0F172A] shadow-[0_0_20px_rgba(34,197,94,0.18)]'
+                        ? 'ring-2 ring-[#15803D] border-[#15803D] bg-white'
                         : ''
                     }`}
                   >
                     <div className="flex items-center justify-between w-full gap-1">
                       <span
                         className={`text-xs sm:text-sm font-extrabold leading-none ${
-                          cell.isToday ? 'text-[#4ADE80]' : dayNumberColor
+                          cell.isToday ? 'text-[#15803D]' : dayNumberColor
                         }`}
                       >
                         {cell.day}
                       </span>
                       {cell.isToday ? (
                         <>
-                          <span className="sm:hidden w-2 h-2 rounded-full bg-[#22C55E] flex-shrink-0 shadow-[0_0_8px_rgba(34,197,94,0.8)]" />
-                          <span className="hidden sm:inline-block whitespace-nowrap px-1.5 py-0.5 rounded-full bg-[#22C55E] text-[#020617] text-[9px] font-black leading-none">
+                          <span className="sm:hidden w-2 h-2 rounded-full bg-[#15803D] flex-shrink-0" />
+                          <span className="hidden sm:inline-block whitespace-nowrap px-1.5 py-0.5 rounded-full bg-[#15803D] text-white text-[9px] font-black leading-none">
                             오늘
                           </span>
                         </>
@@ -495,23 +545,23 @@ export default function WorkScheduleSection() {
                     {cellWeather && (cellWeather.icon || cellTemp) && (
                       <div className="mt-1 min-w-0">
                         <div className="flex items-center gap-0.5 sm:hidden">
-                          <WeatherIcon kind={cellWeather.icon} className="h-4 w-4 shrink-0" />
+                          <WeatherIcon kind={cellWeather.icon} tone="light" className="h-4 w-4 shrink-0" />
                           <span className="flex min-w-0 flex-col leading-none">
                             {cellWeather.tmax !== null && (
-                              <span className="text-[10px] font-bold text-[#FCA5A5]">{cellWeather.tmax}°</span>
+                              <span className="text-[10px] font-bold text-[#DC2626]">{cellWeather.tmax}°</span>
                             )}
                             {cellWeather.tmin !== null && (
-                              <span className="text-[10px] font-bold text-[#7DD3FC]">{cellWeather.tmin}°</span>
+                              <span className="text-[10px] font-bold text-[#0284C7]">{cellWeather.tmin}°</span>
                             )}
                           </span>
                         </div>
                         <div className="hidden min-w-0 flex-col gap-0.5 sm:flex">
                           <div className="flex items-center gap-1">
-                            <WeatherIcon kind={cellWeather.icon} className="h-[18px] w-[18px] shrink-0" />
-                            <TemperatureRange tmin={cellWeather.tmin} tmax={cellWeather.tmax} className="text-[11px]" />
+                            <WeatherIcon kind={cellWeather.icon} tone="light" className="h-[18px] w-[18px] shrink-0" />
+                            <TemperatureRange tmin={cellWeather.tmin} tmax={cellWeather.tmax} tone="light" className="text-[11px]" />
                           </div>
                           {cellWeather.pop !== null && (
-                            <span className="text-[10px] font-bold leading-none text-[#93C5FD]">강수 {cellWeather.pop}%</span>
+                            <span className="text-[10px] font-bold leading-none text-[#2563EB]">강수 {cellWeather.pop}%</span>
                           )}
                         </div>
                       </div>
@@ -521,7 +571,7 @@ export default function WorkScheduleSection() {
                     <div className="mt-auto pt-1 w-full">
                       {regionLabel && resolved.status !== 'past' ? (
                         <span
-                          className={`block truncate text-[9px] sm:text-[11px] font-bold leading-tight ${meta.cellTextClass}`}
+                          className={`block truncate text-[9px] sm:text-[11px] font-bold leading-tight ${surface.cellTextClass}`}
                         >
                           {regionLabel}
                         </span>
@@ -529,7 +579,7 @@ export default function WorkScheduleSection() {
                         <>
                           {/* 모바일: 좁은 폭에서도 말줄임 없이 깔끔하게 표기 */}
                           <span
-                            className={`block sm:hidden text-[8.5px] font-semibold leading-[1.2] break-keep ${meta.cellTextClass}`}
+                            className={`block sm:hidden text-[8.5px] font-semibold leading-[1.2] break-keep ${surface.cellTextClass}`}
                           >
                             {resolved.status === 'unconfirmed'
                               ? '확인 필요'
@@ -539,7 +589,7 @@ export default function WorkScheduleSection() {
                           </span>
                           {/* PC/태블릿: 전체 상태 라벨 표시 */}
                           <span
-                            className={`hidden sm:block truncate text-[10px] md:text-[11px] font-semibold leading-tight ${meta.cellTextClass}`}
+                            className={`hidden sm:block truncate text-[10px] md:text-[11px] font-semibold leading-tight ${surface.cellTextClass}`}
                           >
                             {meta.label}
                           </span>
@@ -552,22 +602,21 @@ export default function WorkScheduleSection() {
             </div>
 
             {weather?.available && (
-              <p className="mt-4 text-[11px] leading-relaxed text-white/55 sm:text-xs">
+              <p className="mt-4 text-[11px] leading-relaxed text-[#64748B] sm:text-xs">
                 날씨 출처: {weather.source}
                 {weather.fetchedAt ? ` · 조회 ${formatKst(weather.fetchedAt)}` : ''}
-                {` · 기본 지역 ${DEFAULT_WEATHER_REGION}`}
               </p>
             )}
 
-            <div className="mt-4 pt-4 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-white/40">
+            <div className="mt-4 pt-4 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#64748B]">
               <span>날짜를 클릭하면 해당 날짜의 시공 지역과 상태를 확인할 수 있습니다.</span>
-              <span className="text-white/50 font-semibold">
+              <span className="text-[#172B42] font-semibold">
                 시공 지역은 시·군·구 단위로만 공개
               </span>
             </div>
 
-            <div className="mt-5 pt-5 border-t border-white/5">
-              <h3 className="text-base sm:text-lg font-black text-white tracking-tight mb-3">
+            <div className="mt-5 pt-5 border-t border-[#E2E8F0]">
+              <h3 className="text-base sm:text-lg font-black text-[#172B42] tracking-tight mb-3">
                 시공 일정 및 견적 상담
               </h3>
               <div className="grid grid-cols-2 gap-2 sm:gap-3">
@@ -591,7 +640,7 @@ export default function WorkScheduleSection() {
                 </a>
                 <a
                   href={`tel:${PHONE_NUMBER}`}
-                  className="py-3.5 px-2 border border-white/10 bg-white/5 text-white font-[900] text-[13px] sm:text-sm hover:bg-white hover:text-black transition-all rounded-xl flex items-center justify-center gap-1.5 tracking-tight"
+                  className="py-3.5 px-2 border border-[#E2E8F0] bg-white text-[#172B42] font-[900] text-[13px] sm:text-sm hover:border-[#15803D] hover:text-[#15803D] transition-all rounded-xl flex items-center justify-center gap-1.5 tracking-tight"
                 >
                   <svg
                     width="15"
@@ -613,42 +662,42 @@ export default function WorkScheduleSection() {
             </div>
           </div>
 
-          {/* 우측: 선택 날짜 상세 + 다가오는 시공 일정 목록 */}
-          <div className="lg:col-span-5 xl:col-span-4 space-y-6">
+          {/* 선택 날짜 상세 */}
+          <div className="lg:col-span-4 xl:col-span-3">
             {/* 선택 날짜 상세 패널 */}
-            <div className="bg-[#020617]/75 border border-white/10 rounded-3xl p-5 sm:p-6 shadow-2xl">
+            <div className="bg-white border border-[#E2E8F0] rounded-3xl p-5 sm:p-6 shadow-sm">
               <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="text-[#22C55E] text-[10px] font-black tracking-[0.35em] uppercase">
+                <span className="text-[#15803D] text-[10px] font-black tracking-[0.35em] uppercase">
                   SELECTED DATE
                 </span>
                 {selectedDateKey === todayKey && (
-                  <span className="px-2 py-0.5 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/35 text-[#4ADE80] text-[10px] font-black">
+                  <span className="px-2 py-0.5 rounded-full bg-[#F0FDF4] border border-[#BBF7D0] text-[#15803D] text-[10px] font-black">
                     TODAY
                   </span>
                 )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-                <h3 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                <h3 className="text-lg sm:text-xl font-black text-[#172B42] tracking-tight">
                   {formatKoreanDate(selectedDateKey)}
                 </h3>
                 <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold ${selectedMeta.badgeClass}`}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold ${HOME_STATUS_SURFACE[selectedResolved.status].badgeClass}`}
                 >
                   <span className={`w-2 h-2 rounded-full ${selectedMeta.dotClass}`} />
                   {selectedMeta.label}
                 </span>
               </div>
 
-              <div className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 space-y-3 mb-4">
+              <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4 space-y-3 mb-4">
                 <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-white/45 font-semibold shrink-0">진행 상태</span>
-                  <span className="text-white font-bold text-right">{selectedMeta.label}</span>
+                  <span className="text-[#64748B] font-semibold shrink-0">진행 상태</span>
+                  <span className="text-[#172B42] font-bold text-right">{selectedMeta.label}</span>
                 </div>
-                <div className="h-[1px] bg-white/5" />
+                <div className="h-[1px] bg-[#E2E8F0]" />
                 <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-white/45 font-semibold shrink-0">시공 지역</span>
-                  <span className="text-white font-bold text-right break-keep">
+                  <span className="text-[#64748B] font-semibold shrink-0">시공 지역</span>
+                  <span className="text-[#172B42] font-bold text-right break-keep">
                     {selectedRegionDisplay}
                   </span>
                 </div>
@@ -656,113 +705,30 @@ export default function WorkScheduleSection() {
                   <ul className="space-y-1.5 pt-1">
                     {selectedRegionRows.map((item) => (
                       <li key={item.region} className="flex items-center justify-between gap-3 text-xs">
-                        <span className="text-white font-bold">{item.region}</span>
-                        <span className="text-white/70">{SCHEDULE_STATUS_META[item.status].label}</span>
+                        <span className="text-[#172B42] font-bold">{item.region}</span>
+                        <span className="text-[#64748B]">{SCHEDULE_STATUS_META[item.status].label}</span>
                       </li>
                     ))}
                   </ul>
                 )}
-                <p className="text-[11px] text-white/35 pt-1">
+                <p className="text-[11px] text-[#94A3B8] pt-1">
                   ※ 현장 보안 및 개인정보 보호를 위해 시·군·구 단위로만 공개됩니다.
                 </p>
               </div>
 
               <SelectedDayWeather
-                regions={regionsForDate(selectedDateKey)}
+                regions={selectedWeatherRegions}
+                usesScheduleRegion={uniquePublicRegions(selectedDayItems).length > 0}
                 weatherByKey={weatherByKey}
                 dateKey={selectedDateKey}
+                expired={selectedDateKey < todayKey}
+                pending={weather === null && !loadError}
                 unmatched={weather?.unmatched ?? []}
               />
 
-              <p className="text-xs sm:text-[13px] text-slate-300/80 leading-relaxed break-keep">
-                {selectedResolved.status === 'unconfirmed' && monthlyFeed.isConnected
-                  ? '이 날짜에 공개된 시공 일정이 없습니다. 등록되지 않은 날짜는 시공 가능으로 표시하지 않으며, 가능 여부는 상담으로 확인해 주세요.'
-                  : selectedMeta.description}
+              <p className="text-xs sm:text-[13px] text-[#64748B] leading-relaxed break-keep">
+                {selectedMeta.description}
               </p>
-            </div>
-
-            {/* 다가오는 시공 일정 목록 */}
-            <div className="bg-[#020617]/75 border border-white/10 rounded-3xl p-5 sm:p-6 shadow-2xl">
-              <div className="flex items-center justify-between gap-2 mb-4">
-                <div>
-                  <span className="text-[#22C55E] text-[10px] font-black tracking-[0.35em] uppercase block">
-                    UPCOMING
-                  </span>
-                  <h3 className="text-base sm:text-lg font-black text-white mt-0.5">
-                    다가오는 시공 일정
-                  </h3>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold text-slate-300">
-                  {monthlyFeed.isConnected
-                    ? `${upcomingDates.length}일`
-                    : '일정 확인 필요'}
-                </span>
-              </div>
-
-              {loadError ? (
-                <p className="rounded-2xl border border-dashed border-white/10 px-4 py-5 text-center text-sm text-white/60">
-                  데이터베이스 연결을 확인한 뒤 다시 표시됩니다.
-                </p>
-              ) : monthlyFeed.isConnected && upcomingDates.length > 0 ? (
-                <ul className="space-y-2.5">
-                  {upcomingDates.map((date) => {
-                    const dayItems = monthlyFeed.items.filter((item) => item.date === date);
-                    const rows = publicRegionRows(dayItems);
-                    const meta = SCHEDULE_STATUS_META[rows[0]?.status ?? 'scheduled'];
-                    const region = rows.length > 1
-                      ? `${rows[0].region} 외 ${rows.length - 1}개 지역`
-                      : rows[0]?.region ?? '지역 확인 필요';
-                    const parsed = parseDateKey(date);
-                    const isSelected = date === selectedDateKey;
-
-                    return (
-                      <li key={date}>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleSelectDate(date, parsed.year, parsed.month)
-                          }
-                          className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#0F172A] border-[#22C55E]'
-                              : 'bg-white/[0.03] border-white/5 hover:border-[#22C55E]/40 hover:bg-white/[0.05]'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-extrabold text-white">
-                              {formatShortKoreanDate(date)}
-                            </p>
-                            <p className="text-[12px] text-white/55 truncate mt-0.5">
-                              {region}
-                            </p>
-                          </div>
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0 ${meta.badgeClass}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} />
-                            {meta.label}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <div className="rounded-2xl bg-white/[0.03] border border-dashed border-white/10 p-5 text-center space-y-2.5">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-extrabold text-slate-200">
-                    <span className="w-2 h-2 rounded-full bg-slate-400" />
-                    <span>일정 확인 필요</span>
-                  </div>
-                  <p className="text-xs sm:text-[13px] text-white/60 leading-relaxed break-keep">
-                    {monthlyFeed.isConnected
-                      ? '다가오는 공개 일정이 없습니다. 일정이 등록되지 않은 날짜는 시공 가능으로 표시하지 않습니다.'
-                      : '등록된 공개 일정이 없으면 해당 날짜는 일정 확인 필요로 표시됩니다.'}
-                  </p>
-                  <p className="text-[11px] text-white/35">
-                    희망 시공일 및 지역(시·군·구)을 카카오톡으로 문의해 주세요.
-                  </p>
-                </div>
-              )}
             </div>
           </div>
         </div>
@@ -771,43 +737,62 @@ export default function WorkScheduleSection() {
   );
 }
 
+function forecastBasis(requested: string, resolved?: string | null): string {
+  if (requested === DEFAULT_WEATHER_REGION) return DEFAULT_WEATHER_REGION;
+  return resolved?.trim() || requested;
+}
+
 function SelectedDayWeather({
   regions,
+  usesScheduleRegion,
   weatherByKey,
   dateKey,
+  expired,
+  pending,
   unmatched,
 }: {
   regions: string[];
+  usesScheduleRegion: boolean;
   weatherByKey: Map<string, DailyWeather>;
   dateKey: string;
+  expired: boolean;
+  pending: boolean;
   unmatched: string[];
 }) {
   if (regions.length === 0) return null;
   const rows = regions.map((region) => ({ region, day: weatherByKey.get(`${dateKey}|${region}`) }));
-  const visible = rows.filter((row) => row.day);
-  if (visible.length === 0 && !rows.some((row) => unmatched.includes(row.region))) return null;
+  const hasForecast = rows.some((row) => row.day);
 
   return (
     <div className="mb-4 space-y-2">
+      <p className="text-[11px] leading-relaxed text-[#64748B]">
+        {usesScheduleRegion
+          ? expired && !hasForecast
+            ? '이 날짜의 공개 시공 지역입니다. 지난 날짜의 기상예보 수치는 표시하지 않습니다.'
+            : '이 날짜는 공개된 시공 지역의 기상예보입니다.'
+          : '이 날짜에 공개된 시공 일정이 없어 기본 지역 예보를 표시합니다.'}
+      </p>
       {rows.map(({ region, day }) => {
-        if (!day && !unmatched.includes(region)) return null;
+        const basis = forecastBasis(region, day?.region);
         return (
-        <div key={region} className="rounded-2xl border border-white/5 bg-white/[0.03] px-4 py-3">
-          <p className="text-[11px] font-bold text-white/45">{day?.region ?? region}</p>
+        <div key={region} className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+          <p className="text-[11px] font-bold text-[#172B42]">날씨 기준: {basis}</p>
           {day ? (
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-white">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[#172B42]">
               <span className="inline-flex items-center gap-1.5 font-bold">
-                <WeatherIcon kind={day.icon} className="h-5 w-5" />
+                <WeatherIcon kind={day.icon} tone="light" className="h-5 w-5" />
                 {day.label}
               </span>
-              <TemperatureRange tmin={day.tmin} tmax={day.tmax} className="text-sm" />
-              {day.pop !== null && <span className="font-bold text-[#93C5FD]">강수 {day.pop}%</span>}
+              <TemperatureRange tmin={day.tmin} tmax={day.tmax} tone="light" className="text-sm" />
+              {day.pop !== null && <span className="font-bold text-[#2563EB]">강수 {day.pop}%</span>}
             </div>
-          ) : (
-            <p className="mt-1 text-xs text-white/45">이 지역의 예보 지점을 찾지 못했습니다.</p>
+          ) : unmatched.includes(region) ? (
+            <p className="mt-1 text-xs text-[#64748B]">이 지역의 예보 지점을 찾지 못했습니다.</p>
+          ) : pending || expired ? null : (
+            <p className="mt-1 text-xs text-[#64748B]">이 날짜의 예보 데이터가 없습니다.</p>
           )}
           {day && (
-            <p className="mt-1 text-[11px] leading-relaxed text-white/35">
+            <p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">
               {day.source}
               {day.tempZone ? ` · 중기기온 구역 ${day.tempZone}` : ''}
               {` · 발표 ${formatKst(day.issuedAt)}`}

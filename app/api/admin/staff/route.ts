@@ -1,0 +1,34 @@
+import { NextResponse } from 'next/server';
+import { adminError, requireOwner } from '@/lib/admin/http';
+import { createStaffAccount, listStaffAccounts, StaffStoreError } from '@/lib/admin/staffStore';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: Request) {
+  const auth = await requireOwner(request);
+  if (auth.error) return auth.error;
+  try {
+    const staff = await listStaffAccounts();
+    return NextResponse.json({ ok: true, staff });
+  } catch (error) {
+    if (error instanceof StaffStoreError) return adminError(error.message, error.status);
+    return adminError('직원 목록을 불러오지 못했습니다.', 500);
+  }
+}
+
+export async function POST(request: Request) {
+  const auth = await requireOwner(request);
+  if (auth.error) return auth.error;
+  try {
+    const body = (await request.json()) as { displayName?: string; accountId?: string; password?: string };
+    const staff = await createStaffAccount(
+      String(body.displayName ?? ''),
+      String(body.accountId ?? ''),
+      String(body.password ?? '')
+    );
+    return NextResponse.json({ ok: true, staff }, { status: 201 });
+  } catch (error) {
+    if (error instanceof StaffStoreError) return adminError(error.message, error.status);
+    return adminError(error instanceof Error ? error.message : '직원 계정을 등록하지 못했습니다.', 400);
+  }
+}

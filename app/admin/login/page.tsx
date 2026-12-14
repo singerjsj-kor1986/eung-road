@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 
 export default function AdminLoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState('');
+  const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -17,7 +17,7 @@ export default function AdminLoginPage() {
     const response = await fetch('/api/admin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ loginId, password }),
     });
     const data = await response.json();
     setPending(false);
@@ -33,15 +33,17 @@ export default function AdminLoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-[#0F172A] px-4 text-white">
       <form onSubmit={submit} className="w-full max-w-sm rounded-3xl border border-white/10 bg-[#020617] p-6">
         <p className="text-[10px] font-black tracking-[0.35em] text-[#22C55E]">FIELD ADMIN</p>
-        <h1 className="mt-2 text-2xl font-black">관리자 로그인</h1>
-        <p className="mt-2 text-sm leading-relaxed text-white/50">로그인한 관리자만 현장 정보를 등록하거나 수정할 수 있습니다.</p>
+        <h1 className="mt-2 text-2xl font-black">로그인</h1>
         <label className="mt-5 block text-xs font-bold text-white/50">
-          이메일
+          아이디
           <input
-            type="email"
+            type="text"
             autoComplete="username"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={loginId}
+            onChange={(event) => setLoginId(event.target.value)}
             className="mt-1 w-full rounded-xl border border-white/10 bg-[#0F172A] px-3 py-3 text-sm outline-none focus:border-[#22C55E]"
             required
           />

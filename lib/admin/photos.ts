@@ -21,6 +21,7 @@ interface PhotoRow {
   height?: number | null;
   original_name?: string | null;
   sort_order?: number | null;
+  uploaded_by_staff_id?: string | null;
   created_at: string;
 }
 
@@ -39,6 +40,7 @@ interface PackedPhoto {
 }
 
 let columnMode: boolean | null = null;
+let photoStaffReady = false;
 
 function assertUuid(value: string, label: string) {
   if (!UUID.test(value)) throw new Error(`${label}가 올바르지 않습니다.`);
@@ -87,6 +89,7 @@ function rowToPhoto(row: PhotoRow): FieldPhoto {
       height: packed.height,
       originalName: packed.originalName,
       sortOrder: packed.sortOrder,
+      uploadedByStaffId: typeof row.uploaded_by_staff_id === 'string' ? row.uploaded_by_staff_id : null,
     };
   }
   return {
@@ -102,6 +105,7 @@ function rowToPhoto(row: PhotoRow): FieldPhoto {
     height: row.height ?? null,
     originalName: row.original_name ?? '',
     sortOrder: row.sort_order ?? 0,
+    uploadedByStaffId: typeof row.uploaded_by_staff_id === 'string' ? row.uploaded_by_staff_id : null,
   };
 }
 
@@ -131,6 +135,14 @@ async function rest(path: string, init: RequestInit = {}, tolerateMissing = fals
     throw new Error('현장 사진을 처리하지 못했습니다.');
   }
   return response;
+}
+
+async function supportsPhotoStaff(): Promise<boolean> {
+  if (photoStaffReady) return true;
+  const response = await rest('field_photos?select=uploaded_by_staff_id&limit=1', { headers: { Accept: 'application/json' } }, true);
+  if (response.headers.get('x-photo-schema') === 'legacy') return false;
+  photoStaffReady = true;
+  return true;
 }
 
 async function hasPhotoColumns(): Promise<boolean> {
@@ -235,7 +247,9 @@ const COLUMN_SELECT = 'id,job_id,storage_path,preview_path,caption,phase,capture
 const LEGACY_SELECT = 'id,job_id,storage_path,caption,created_at';
 
 async function selectPhotos(filter: string): Promise<PhotoRow[]> {
-  const columns = (await hasPhotoColumns()) ? COLUMN_SELECT : LEGACY_SELECT;
+  const columns = (await hasPhotoColumns())
+    ? COLUMN_SELECT + ((await supportsPhotoStaff()) ? ',uploaded_by_staff_id' : '')
+    : LEGACY_SELECT;
   const response = await rest(`field_photos?${filter}&select=${columns}`, { headers: { Accept: 'application/json' } });
   return (await response.json()) as PhotoRow[];
 }
@@ -324,6 +338,7 @@ export async function completeFieldPhotoUpload(input: {
   hasPreview: boolean;
   width: number | null;
   height: number | null;
+  uploadedByStaffId?: string | null;
 }): Promise<FieldPhoto> {
   const { memo, manualDate } = photoMeta({ ...input, byteSize: 13 });
   assertUuid(input.photoId, '사진');
@@ -366,6 +381,9 @@ export async function completeFieldPhotoUpload(input: {
   const sortOrder = existing.reduce((max, photo) => Math.max(max, photo.sortOrder), 0) + 1;
   const originalName = cleanName(input.originalName);
   const columns = await hasPhotoColumns();
+  const attribution = input.uploadedByStaffId && await supportsPhotoStaff()
+    ? { uploaded_by_staff_id: input.uploadedByStaffId }
+    : {};
   const packed: PackedPhoto = {
     v: 1,
     phase: input.phase as PhotoPhase,
@@ -398,11 +416,13 @@ export async function completeFieldPhotoUpload(input: {
         height,
         original_name: originalName,
         sort_order: sortOrder,
+        ...attribution,
       } : {
         id: input.photoId,
         job_id: input.jobId,
         storage_path: originalPath,
         caption: JSON.stringify(packed),
+        ...attribution,
       }),
     });
     const rows = (await response.json()) as PhotoRow[];

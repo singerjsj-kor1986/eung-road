@@ -33,6 +33,7 @@ export async function POST(request: Request) {
       hasPreview: Boolean(body.hasPreview),
       width: body.width ?? null,
       height: body.height ?? null,
+      uploadedByStaffId: auth.actor.staffId,
     });
     return NextResponse.json({ ok: true, photo }, { status: 201 });
   } catch (error) {

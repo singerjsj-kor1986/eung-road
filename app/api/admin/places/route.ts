@@ -4,6 +4,18 @@ import { isNaverSearchConfigured, searchNaverLocal } from '@/lib/admin/naverLoca
 
 export const dynamic = 'force-dynamic';
 
+function plain(value: string): string {
+  return value
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** 관리자만 호출하는 네이버 지역검색. 응답은 저장하지 않습니다. */
 export async function GET(request: Request) {
   const auth = await requireAdmin(request);
@@ -23,7 +35,12 @@ export async function GET(request: Request) {
     return NextResponse.json({
       ok: true,
       source: '네이버 지역검색',
-      items,
+      items: items.flatMap((item) => {
+        const roadAddress = plain(item.roadAddress);
+        const address = plain(item.address);
+        if (!roadAddress && !address) return [];
+        return [{ title: plain(item.title), roadAddress, address }];
+      }),
     });
   } catch {
     return adminError('네이버 지역 검색에 연결하지 못했습니다. 현장명과 주소는 직접 입력할 수 있습니다.', 502);

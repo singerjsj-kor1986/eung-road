@@ -4,11 +4,16 @@ import { clearLoginFailures, isLoginBlocked, loginClientKey, recordLoginFailure 
 import {
   assertSameOrigin,
   isAdminAuthConfigured,
-  setAdminSession,
-  verifyAdminCredentials,
+  isOwnerLoginId,
+  setEmployeeSession,
+  setOwnerSession,
+  verifyOwnerCredentials,
 } from '@/lib/admin/session';
+import { authenticateStaff } from '@/lib/admin/staffStore';
 
 export const dynamic = 'force-dynamic';
+
+const INVALID = '아이디 또는 비밀번호가 올바르지 않습니다.';
 
 export async function POST(request: Request) {
   try {
@@ -26,16 +31,32 @@ export async function POST(request: Request) {
     return adminError('로그인 시도가 많습니다. 15분 뒤에 다시 시도하세요.', 429);
   }
 
-  const body = (await request.json().catch(() => null)) as { email?: string; password?: string } | null;
-  const email = body?.email ?? '';
+  const body = (await request.json().catch(() => null)) as { loginId?: string; password?: string } | null;
+  const loginId = body?.loginId ?? '';
   const password = body?.password ?? '';
 
-  if (!verifyAdminCredentials(email, password)) {
-    await recordLoginFailure(clientKey);
-    return adminError('이메일 또는 비밀번호가 올바르지 않습니다.', 401);
+  if (isOwnerLoginId(loginId)) {
+    if (!verifyOwnerCredentials(loginId, password)) {
+      await recordLoginFailure(clientKey);
+      return adminError(INVALID, 401);
+    }
+    await clearLoginFailures(clientKey);
+    await setOwnerSession(loginId);
+    return NextResponse.json({ ok: true, role: 'owner', name: '대표' });
   }
 
-  await clearLoginFailures(clientKey);
-  await setAdminSession(email);
-  return NextResponse.json({ ok: true });
+  try {
+    const staff = await authenticateStaff(loginId, password);
+    if (!staff.ok) {
+      if (staff.inactive) return adminError('사용이 중지된 계정입니다. 대표 관리자에게 문의하세요.', 403);
+      await recordLoginFailure(clientKey);
+      return adminError(INVALID, 401);
+    }
+    await clearLoginFailures(clientKey);
+    await setEmployeeSession(staff);
+    return NextResponse.json({ ok: true, role: 'employee', name: staff.name });
+  } catch {
+    await recordLoginFailure(clientKey);
+    return adminError(INVALID, 401);
+  }
 }

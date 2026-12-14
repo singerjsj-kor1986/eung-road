@@ -239,6 +239,10 @@ export function PhotoBoard({ jobs, loading, initialJobId }: { jobs: FieldJob[]; 
   );
 }
 
+export function JobPhotoPanel({ jobId }: { jobId: string }) {
+  return <JobPhotos jobId={jobId} onCount={() => undefined} />;
+}
+
 function JobPhotos({ jobId, onCount }: { jobId: string; onCount: (count: number) => void }) {
   const [photos, setPhotos] = useState<FieldPhoto[]>([]);
   const [phase, setPhase] = useState<PhotoPhase>('before');

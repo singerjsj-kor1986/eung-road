@@ -66,21 +66,21 @@ function BlogSection() {
   }, []);
 
   return (
-    <section className="pt-14 pb-20 md:pt-20 md:pb-28 bg-[#0F172A] border-t border-white/5">
+    <section className="pt-14 pb-20 md:pt-20 md:pb-28 bg-[#F4F6F8]">
       <div className="px-4 md:px-32 max-w-7xl mx-auto">
         <div className="flex flex-col md:flex-row justify-between items-end gap-6 mb-10 md:mb-14">
           <div>
-            <h3 className="text-4xl md:text-5xl font-[1000] tracking-tighter uppercase italic opacity-10 mb-3 text-white">Field Journal.</h3>
+            <h3 className="text-4xl md:text-5xl font-[1000] tracking-tighter uppercase italic mb-3 text-[#E2E8F0]">Field Journal.</h3>
             <div className="flex items-center gap-3">
-              <span className="w-8 h-[1px] bg-[#22C55E]"></span>
-              <p className="text-[#22C55E] text-[13px] font-black tracking-[0.4em] uppercase">최신 시공 사례</p>
+              <span className="w-8 h-[1px] bg-[#15803D]"></span>
+              <p className="text-[#15803D] text-[13px] font-black tracking-[0.4em] uppercase">최신 시공 사례</p>
             </div>
           </div>
           <a 
             href="https://blog.naver.com/lee_eung1446" 
             target="_blank"
             rel="noopener noreferrer"
-            className="group px-6 py-2.5 md:px-8 md:py-3.5 border border-white/10 hover:border-[#22C55E] transition-all text-[9px] md:text-[10px] font-bold tracking-widest uppercase text-white rounded-full"
+            className="group px-6 py-2.5 md:px-8 md:py-3.5 border border-[#E2E8F0] bg-white hover:border-[#15803D] transition-all text-[9px] md:text-[10px] font-bold tracking-widest uppercase text-[#172B42] rounded-full"
           >
             Visit Official Blog
           </a>
@@ -88,7 +88,7 @@ function BlogSection() {
 
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-4 md:gap-8">
           {loading ? (
-            <div className="col-span-full py-12 text-center text-white/20 text-xs tracking-widest uppercase animate-pulse">Loading Journals...</div>
+            <div className="col-span-full py-12 text-center text-[#64748B] text-xs tracking-widest uppercase">Loading Journals...</div>
           ) : (
             posts.map((post) => (
               <a 
@@ -96,29 +96,28 @@ function BlogSection() {
                 href={post.link} 
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group relative flex flex-col bg-[#020617]/50 border border-white/5 hover:border-[#22C55E]/50 transition-all duration-500 rounded-2xl overflow-hidden shadow-xl"
+                className="group relative flex flex-col bg-white border border-[#E2E8F0] hover:border-[#15803D] transition-all duration-500 rounded-2xl overflow-hidden shadow-sm"
               >
                 <div className="relative h-36 md:h-56 overflow-hidden">
-                  <div className="absolute inset-0 bg-[#22C55E]/5 group-hover:bg-transparent transition-colors z-10"></div>
                   <img 
                     src={post.thumbnail || "https://images.unsplash.com/photo-1599700403969-fcf00ad77ea3?q=80&w=800"} 
                     alt={post.title}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                   />
                 </div>
                 
                 <div className="p-4 md:p-6 flex flex-col flex-grow">
-                  <span className="text-[10px] md:text-[11px] font-bold text-[#22C55E] mb-2 tracking-tight">
+                  <span className="text-[10px] md:text-[11px] font-bold text-[#15803D] mb-2 tracking-tight">
                     {post.date}
                   </span>
-                  <h4 className="text-[14px] md:text-lg font-bold text-white leading-[1.5] group-hover:text-white transition-colors line-clamp-2 break-keep">
+                  <h4 className="text-[14px] md:text-lg font-bold text-[#172B42] leading-[1.5] line-clamp-2 break-keep">
                     {post.title}
                   </h4>
                   <div className="mt-auto pt-4 flex items-center justify-between">
-                    <span className="hidden md:inline text-[11px] font-bold text-white/20 group-hover:text-white/50 transition-colors uppercase tracking-widest">Read More</span>
-                    <div className="w-7 h-7 md:w-8 md:h-8 rounded-full border border-white/10 flex items-center justify-center group-hover:bg-[#22C55E] group-hover:border-[#22C55E] transition-all ml-auto">
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="md:w-[12px] md:h-[12px]">
+                    <span className="hidden md:inline text-[11px] font-bold text-[#94A3B8] group-hover:text-[#15803D] transition-colors uppercase tracking-widest">Read More</span>
+                    <div className="w-7 h-7 md:w-8 md:h-8 rounded-full border border-[#E2E8F0] text-[#172B42] flex items-center justify-center group-hover:bg-[#15803D] group-hover:border-[#15803D] group-hover:text-white transition-all ml-auto">
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="md:w-[12px] md:h-[12px]">
                         <line x1="7" y1="17" x2="17" y2="7"></line>
                         <polyline points="7 7 17 7 17 17"></polyline>
                       </svg>
@@ -136,20 +135,35 @@ function BlogSection() {
 
 // --- 서비스 카드 컴포넌트 ---
 const ServiceCard = ({ num, title, tag, imgSrc, onDetail }: { num: string; title: string; tag: string; imgSrc: string; onDetail: () => void }) => (
-  <div onClick={onDetail} className="group bg-white/5 border border-white/10 rounded-2xl overflow-hidden hover:border-[#22C55E]/50 transition-all cursor-pointer">
-    <div className="h-32 md:h-48 overflow-hidden relative bg-slate-900">
-      <img src={imgSrc} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 opacity-60 group-hover:opacity-100 min-h-full" alt={title} onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#020617] via-transparent to-transparent"></div>
+  <div onClick={onDetail} className="group bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden hover:border-[#15803D] transition-all cursor-pointer shadow-sm">
+    <div className="h-32 md:h-48 overflow-hidden relative bg-[#F4F6F8]">
+      <img src={imgSrc} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 min-h-full" alt={title} onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
     </div>
     <div className="p-4 md:p-6">
       <div className="flex items-center gap-1.5 mb-1.5 md:mb-3">
-        <span className="text-[#22C55E] text-[8px] md:text-[10px] font-bold uppercase tracking-widest">{num}</span>
-        <span className="text-white/30 text-[8px] md:text-[10px] font-bold uppercase tracking-widest">{tag}</span>
+        <span className="text-[#15803D] text-[8px] md:text-[10px] font-bold uppercase tracking-widest">{num}</span>
+        <span className="text-[#94A3B8] text-[8px] md:text-[10px] font-bold uppercase tracking-widest">{tag}</span>
       </div>
-      <h3 className="text-sm md:text-lg font-bold text-white group-hover:text-[#22C55E] transition-colors leading-tight">{title}</h3>
+      <h3 className="text-sm md:text-lg font-bold text-[#172B42] group-hover:text-[#15803D] transition-colors leading-tight">{title}</h3>
     </div>
   </div>
 );
+
+function AdminLoginLink({ onClick, className = '' }: { onClick?: () => void; className?: string }) {
+  return (
+    <a
+      href="/admin"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white px-3.5 py-2 text-[13px] font-bold text-[#172B42] hover:border-[#15803D] hover:text-[#15803D] transition-colors ${className}`}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="5" y="11" width="14" height="10" rx="2"></rect>
+        <path d="M8 11V8a4 4 0 0 1 8 0v3"></path>
+      </svg>
+      관리자 로그인
+    </a>
+  );
+}
 
 // --- 메인 홈 컴포넌트 ---
 export default function Home() {
@@ -187,34 +201,34 @@ export default function Home() {
   };
 
   return (
-    <main className="min-h-screen bg-[#0F172A] text-white font-sans selection:bg-[#22C55E]/30 overflow-x-hidden">
+    <main className="min-h-screen bg-[#F4F6F8] text-[#172B42] font-sans selection:bg-[#15803D]/20 overflow-x-hidden">
       
       {/* NAV */}
-      <nav className={`fixed top-0 w-full z-[100] transition-all duration-500 px-6 md:px-16 flex justify-between items-center ${
-        isScrolled || isMobileMenuOpen ? 'bg-[#0F172A]/95 backdrop-blur-md py-4 lg:py-3 border-b border-white/5 shadow-2xl' : 'bg-transparent py-6 md:py-8 lg:bg-[#0F172A] lg:py-3 lg:border-b lg:border-white/5'
+      <nav className={`fixed top-0 w-full z-[100] transition-all duration-500 px-6 md:px-16 flex justify-between items-center bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] ${
+        isScrolled || isMobileMenuOpen ? 'py-4 lg:py-3 shadow-sm' : 'py-4 md:py-5 lg:py-3'
       }`}>
         <a href="#home" className="flex items-center gap-4 z-[110] min-w-0 cursor-pointer group">
           <div className="flex gap-1.5 items-center shrink-0">
-            <div className="w-1 h-6 bg-[#EF4444] rounded-full shadow-[0_0_10px_rgba(239,68,68,0.8)]"></div>
-            <div className="w-1 h-6 bg-[#FACC15] rounded-full shadow-[0_0_10px_rgba(250,204,21,0.8)]"></div>
-            <div className="w-1 h-6 bg-[#22C55E] rounded-full shadow-[0_0_10px_rgba(34,197,94,0.8)]"></div>
+            <div className="w-1 h-6 bg-[#EF4444] rounded-full"></div>
+            <div className="w-1 h-6 bg-[#FACC15] rounded-full"></div>
+            <div className="w-1 h-6 bg-[#15803D] rounded-full"></div>
           </div>
           <div className="flex flex-col min-w-0">
-            <span className="text-xl md:text-2xl font-[1000] tracking-tighter uppercase italic leading-none text-white group-hover:text-[#22C55E] transition-colors">이응도로안전</span>
-            <span className="lg:hidden text-[9px] font-black tracking-[0.45em] text-white/40 uppercase mt-1 leading-none">Safety First Engineering</span>
-            <span className="hidden lg:block text-[12px] font-bold tracking-tight text-white/75 mt-1.5 leading-none whitespace-nowrap">
-              안전을 긋다, <span className="text-[#22C55E] italic">원칙을 세우다.</span>
+            <span className="text-xl md:text-2xl font-[1000] tracking-tighter uppercase italic leading-none text-[#172B42] group-hover:text-[#15803D] transition-colors">이응도로안전</span>
+            <span className="lg:hidden text-[9px] font-black tracking-[0.45em] text-[#64748B] uppercase mt-1 leading-none">Safety First Engineering</span>
+            <span className="hidden lg:block text-[12px] font-bold tracking-tight text-[#64748B] mt-1.5 leading-none whitespace-nowrap">
+              안전을 긋다, <span className="text-[#15803D] italic">원칙을 세우다.</span>
             </span>
           </div>
         </a>
         
-        <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="lg:hidden fixed top-6 right-6 flex flex-col gap-1.5 z-[160] p-2 bg-black/20 rounded-lg backdrop-blur-sm">
-          <span className={`w-6 h-0.5 bg-white transition-all duration-300 ${isMobileMenuOpen ? 'rotate-45 translate-y-2' : ''}`}></span>
-          <span className={`w-6 h-0.5 bg-white transition-all duration-300 ${isMobileMenuOpen ? 'opacity-0' : ''}`}></span>
-          <span className={`w-6 h-0.5 bg-white transition-all duration-300 ${isMobileMenuOpen ? '-rotate-45 -translate-y-2' : ''}`}></span>
+        <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="lg:hidden fixed top-5 right-6 flex flex-col gap-1.5 z-[160] p-2 bg-white border border-[#E2E8F0] rounded-lg">
+          <span className={`w-6 h-0.5 bg-[#172B42] transition-all duration-300 ${isMobileMenuOpen ? 'rotate-45 translate-y-2' : ''}`}></span>
+          <span className={`w-6 h-0.5 bg-[#172B42] transition-all duration-300 ${isMobileMenuOpen ? 'opacity-0' : ''}`}></span>
+          <span className={`w-6 h-0.5 bg-[#172B42] transition-all duration-300 ${isMobileMenuOpen ? '-rotate-45 -translate-y-2' : ''}`}></span>
         </button>
 
-        <div className={`fixed inset-0 w-full h-screen bg-[#0F172A] z-[150] flex flex-col items-center justify-start pt-36 gap-8 transition-all duration-500 lg:hidden ${isMobileMenuOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}>
+        <div className={`fixed inset-0 w-full h-screen bg-[#F4F6F8] z-[150] flex flex-col items-center justify-start pt-36 gap-8 transition-all duration-500 lg:hidden ${isMobileMenuOpen ? 'visible opacity-100' : 'invisible opacity-0'}`}>
           {[
             { id: 'schedule', label: '실시간 시공 일정' },
             { id: 'about', label: '회사소개' },
@@ -229,33 +243,37 @@ export default function Home() {
                 const element = document.getElementById(item.id);
                 if (element) element.scrollIntoView({ behavior: 'smooth' });
               }} 
-              className="text-[24px] font-black tracking-[0.25em] text-white hover:text-[#22C55E] cursor-pointer bg-transparent border-none"
+              className="text-[24px] font-black tracking-[0.25em] text-[#172B42] hover:text-[#15803D] cursor-pointer bg-transparent border-none"
             >
               {item.label}
             </button>
           ))}
+          <AdminLoginLink onClick={() => setIsMobileMenuOpen(false)} />
         </div>
 
-        <div className="hidden lg:flex shrink-0 gap-8 xl:gap-12 text-[14px] font-bold tracking-wider text-white/70">
-          <a href="#schedule" className="hover:text-[#22C55E] transition-colors">실시간 시공 일정</a>
-          <a href="#about" className="hover:text-[#22C55E] transition-colors">회사소개</a>
-          <a href="#services" className="hover:text-[#22C55E] transition-colors">사업분야</a>
-          <a href="#portfolio" className="hover:text-[#22C55E] transition-colors">시공사례</a>
-          <a href="#contact" className="hover:text-[#22C55E] transition-colors">견적문의</a>
+        <div className="hidden lg:flex shrink-0 items-center gap-6 xl:gap-8">
+          <div className="flex gap-6 xl:gap-10 text-[14px] font-bold tracking-wider text-[#64748B]">
+            <a href="#schedule" className="hover:text-[#15803D] transition-colors">실시간 시공 일정</a>
+            <a href="#about" className="hover:text-[#15803D] transition-colors">회사소개</a>
+            <a href="#services" className="hover:text-[#15803D] transition-colors">사업분야</a>
+            <a href="#portfolio" className="hover:text-[#15803D] transition-colors">시공사례</a>
+            <a href="#contact" className="hover:text-[#15803D] transition-colors">견적문의</a>
+          </div>
+          <AdminLoginLink />
         </div>
       </nav>
 
       {/* HERO */}
-      <section id="home" className="relative flex items-end bg-[#0F172A] px-6 md:px-32 h-[180px] md:h-[230px] pb-5 md:pb-6 lg:hidden">
+      <section id="home" className="relative flex items-end bg-[#F4F6F8] px-6 md:px-32 h-[180px] md:h-[230px] pb-5 md:pb-6 lg:hidden">
         <div className="w-full max-w-5xl">
           <div className="inline-flex items-center gap-2.5 mb-1.5 md:mb-2">
-            <span className="h-[1px] w-8 bg-[#22C55E]"></span>
-            <span className="text-[#22C55E] text-[10px] font-black tracking-[0.35em] md:tracking-[0.45em] uppercase">Road Safety & Principle</span>
+            <span className="h-[1px] w-8 bg-[#15803D]"></span>
+            <span className="text-[#15803D] text-[10px] font-black tracking-[0.35em] md:tracking-[0.45em] uppercase">Road Safety & Principle</span>
           </div>
-          <h1 className="text-[1.35rem] sm:text-3xl md:text-[2rem] font-black leading-tight tracking-[-0.03em] text-white break-keep">
-            안전을 긋다, <span className="text-[#22C55E] italic">원칙을 세우다.</span>
+          <h1 className="text-[1.35rem] sm:text-3xl md:text-[2rem] font-black leading-tight tracking-[-0.03em] text-[#172B42] break-keep">
+            안전을 긋다, <span className="text-[#15803D] italic">원칙을 세우다.</span>
           </h1>
-          <p className="mt-1.5 md:mt-2 text-white/55 text-xs sm:text-sm font-medium break-keep">
+          <p className="mt-1.5 md:mt-2 text-[#64748B] text-xs sm:text-sm font-medium break-keep">
             도로 및 주차장 차선도색 전문기업
           </p>
         </div>
@@ -265,34 +283,33 @@ export default function Home() {
       <WorkScheduleSection />
 
       {/* IDENTITY */}
-      <section id="about" className="pt-14 pb-16 md:pt-20 md:pb-24 px-6 md:px-32 max-w-7xl mx-auto border-t border-white/5">
+      <section id="about" className="pt-14 pb-16 md:pt-20 md:pb-24 px-6 md:px-32 max-w-7xl mx-auto">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start mb-12">
           <div className="lg:col-span-6">
-            <h2 className="text-[#22C55E] text-[9px] font-black tracking-[0.8em] uppercase mb-4 italic opacity-60">Company Identity</h2>
-            <h3 className="text-3xl md:text-4xl font-black tracking-tighter text-white leading-[1.2]">
+            <h2 className="text-[#15803D] text-[9px] font-black tracking-[0.8em] uppercase mb-4 italic">Company Identity</h2>
+            <h3 className="text-3xl md:text-4xl font-black tracking-tighter text-[#172B42] leading-[1.2]">
               이응도로안전은, <br />
-              <span className="text-[#22C55E]">안전 수칙</span>과 <span className="text-white/30 italic">규격 시공은 타협하지 않습니다.</span>
+              <span className="text-[#15803D]">안전 수칙</span>과 <span className="text-[#94A3B8] italic">규격 시공은 타협하지 않습니다.</span>
             </h3>
           </div>
-          <div className="lg:col-span-6 text-white/50 text-sm md:text-base font-medium leading-relaxed break-keep pt-1">
+          <div className="lg:col-span-6 text-[#64748B] text-sm md:text-base font-medium leading-relaxed break-keep pt-1">
             이응도로안전의 최우선 가치는 속도가 아닌 ‘원칙’입니다. 이윤을 위해 공정을 생략하거나 하자와 타협하지 않습니다. 정해진 안전 수칙을 완벽히 지키고, 표준 시방서 규격을 미련할 만큼 바르게 준수하는 것만이 장기적으로 신뢰받는 기업을 만드는 유일한 길임을 약속드립니다.
           </div>
         </div>
 
-        <div className="bg-[#020617]/60 border border-white/5 rounded-3xl p-6 md:p-10 shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-[#22C55E]/5 rounded-full blur-3xl"></div>
+        <div className="bg-white border border-[#E2E8F0] rounded-3xl p-6 md:p-10 shadow-sm relative overflow-hidden">
           <div className="max-w-4xl mx-auto relative z-10">
-            <p className="text-[#22C55E] text-center text-[12px] font-black tracking-[0.4em] uppercase mb-6 md:mb-8">이응도로안전의 변치 않는 원칙 지표</p>
-            <div className="grid grid-cols-2 gap-4 md:gap-8 divide-x divide-white/5">
+            <p className="text-[#15803D] text-center text-[12px] font-black tracking-[0.4em] uppercase mb-6 md:mb-8">이응도로안전의 변치 않는 원칙 지표</p>
+            <div className="grid grid-cols-2 gap-4 md:gap-8 divide-x divide-[#E2E8F0]">
               <div className="flex flex-col items-center text-center px-2 sm:px-6">
-                <span className="text-3xl sm:text-4xl md:text-5xl font-[1000] text-white mb-1 md:mb-3 tracking-tight italic">0건</span>
-                <span className="text-[11px] sm:text-xs font-bold text-slate-200 mb-2 md:mb-3 bg-white/5 px-2 sm:px-4 py-1 rounded-full border border-white/10 tracking-tighter">현장 안전수칙 위반</span>
-                <p className="text-[11px] sm:text-xs text-white/40 max-w-sm leading-relaxed break-keep">철저한 신호수 배치와 안전 장비 착용 등 기본 수칙을 절대 생략하지 않겠습니다.</p>
+                <span className="text-3xl sm:text-4xl md:text-5xl font-[1000] text-[#172B42] mb-1 md:mb-3 tracking-tight italic">0건</span>
+                <span className="text-[11px] sm:text-xs font-bold text-[#172B42] mb-2 md:mb-3 bg-[#F8FAFC] px-2 sm:px-4 py-1 rounded-full border border-[#E2E8F0] tracking-tighter">현장 안전수칙 위반</span>
+                <p className="text-[11px] sm:text-xs text-[#64748B] max-w-sm leading-relaxed break-keep">철저한 신호수 배치와 안전 장비 착용 등 기본 수칙을 절대 생략하지 않겠습니다.</p>
               </div>
               <div className="flex flex-col items-center text-center px-2 sm:px-6">
-                <span className="text-3xl sm:text-4xl md:text-5xl font-[1000] text-white mb-1 md:mb-3 tracking-tight italic">0%</span>
-                <span className="text-[11px] sm:text-xs font-bold text-slate-200 mb-2 md:mb-3 bg-white/5 px-2 sm:px-4 py-1 rounded-full border border-white/10 tracking-tighter">표준 규격 오차율</span>
-                <p className="text-[11px] sm:text-xs text-white/40 max-w-sm leading-relaxed break-keep">적정 도포 온도 및 정량 원료 사용 등 시방서 기준을 있는 그대로 수호하겠습니다.</p>
+                <span className="text-3xl sm:text-4xl md:text-5xl font-[1000] text-[#172B42] mb-1 md:mb-3 tracking-tight italic">0%</span>
+                <span className="text-[11px] sm:text-xs font-bold text-[#172B42] mb-2 md:mb-3 bg-[#F8FAFC] px-2 sm:px-4 py-1 rounded-full border border-[#E2E8F0] tracking-tighter">표준 규격 오차율</span>
+                <p className="text-[11px] sm:text-xs text-[#64748B] max-w-sm leading-relaxed break-keep">적정 도포 온도 및 정량 원료 사용 등 시방서 기준을 있는 그대로 수호하겠습니다.</p>
               </div>
             </div>
           </div>
@@ -300,11 +317,11 @@ export default function Home() {
       </section>
 
       {/* SERVICES */}
-      <section id="services" className="py-14 md:py-20 px-4 md:px-12 bg-[#020617] border-t border-white/5">
+      <section id="services" className="py-14 md:py-20 px-4 md:px-12 bg-white border-t border-[#E2E8F0]">
         <div className="max-w-7xl mx-auto">
           <div className="mb-8">
-            <span className="text-[#22C55E] text-[10px] font-black tracking-[0.5em] uppercase">Expertise</span>
-            <h2 className="text-2xl md:text-4xl font-black mt-2 text-white">사업분야</h2>
+            <span className="text-[#15803D] text-[10px] font-black tracking-[0.5em] uppercase">Expertise</span>
+            <h2 className="text-2xl md:text-4xl font-black mt-2 text-[#172B42]">사업분야</h2>
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-6">
             {Object.entries(SERVICE_DETAILS).map(([id, service]) => (
@@ -317,57 +334,57 @@ export default function Home() {
       {/* ⚡ 사업분야 상세 모달 (데이터 구조 변화에 따른 UI 전면 개편) */}
       {selectedId && (
         <div className="fixed inset-0 z-[300] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-[#020617]/95 backdrop-blur-md" onClick={() => setSelectedId(null)}></div>
-          <div className="relative bg-[#0F172A] border border-white/10 rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col">
-            <button onClick={() => setSelectedId(null)} className="absolute top-4 right-4 z-20 w-10 h-10 flex items-center justify-center bg-black/50 hover:bg-[#22C55E] backdrop-blur-md rounded-full border border-white/20 text-white transition-all duration-300">✕</button>
-            <div className="h-40 md:h-64 flex-shrink-0 overflow-hidden bg-slate-900">
+          <div className="absolute inset-0 bg-[#172B42]/40" onClick={() => setSelectedId(null)}></div>
+          <div className="relative bg-white border border-[#E2E8F0] rounded-3xl w-full max-w-3xl overflow-hidden shadow-sm max-h-[92vh] flex flex-col">
+            <button onClick={() => setSelectedId(null)} className="absolute top-4 right-4 z-20 w-10 h-10 flex items-center justify-center bg-white hover:bg-[#15803D] hover:text-white rounded-full border border-[#E2E8F0] text-[#172B42] transition-all duration-300">✕</button>
+            <div className="h-40 md:h-64 flex-shrink-0 overflow-hidden bg-[#F4F6F8]">
               <img src={SERVICE_DETAILS[selectedId].img} className="w-full h-full object-cover" alt="detail" />
             </div>
             <div className="p-6 md:p-10 overflow-y-auto custom-scrollbar">
               <div className="mb-8">
-                <span className="text-[#22C55E] text-[10px] font-black tracking-[0.5em] uppercase mb-2 block italic opacity-60">Technical Sheet</span>
-                <h2 className="text-3xl md:text-4xl font-black text-white mb-4">{SERVICE_DETAILS[selectedId].title}</h2>
-                <p className="text-white/60 leading-relaxed break-keep text-sm md:text-base">{SERVICE_DETAILS[selectedId].description}</p>
+                <span className="text-[#15803D] text-[10px] font-black tracking-[0.5em] uppercase mb-2 block italic">Technical Sheet</span>
+                <h2 className="text-3xl md:text-4xl font-black text-[#172B42] mb-4">{SERVICE_DETAILS[selectedId].title}</h2>
+                <p className="text-[#64748B] leading-relaxed break-keep text-sm md:text-base">{SERVICE_DETAILS[selectedId].description}</p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {/* 장점 섹션 */}
-                <div className="bg-white/5 border border-white/5 rounded-2xl p-5 space-y-4">
-                  <h4 className="text-[#22C55E] font-black text-xs uppercase tracking-widest flex items-center gap-2">
-                    <span className="w-2 h-2 bg-[#22C55E] rounded-full"></span> 장점 (Advantages)
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
+                  <h4 className="text-[#15803D] font-black text-xs uppercase tracking-widest flex items-center gap-2">
+                    <span className="w-2 h-2 bg-[#15803D] rounded-full"></span> 장점 (Advantages)
                   </h4>
                   <ul className="space-y-2.5">
                     {SERVICE_DETAILS[selectedId].pros.map((p, i) => (
-                      <li key={i} className="text-white/80 text-[13px] leading-snug flex items-start gap-2 italic">
-                        <span className="text-[#22C55E]">✓</span> {p}
+                      <li key={i} className="text-[#172B42] text-[13px] leading-snug flex items-start gap-2 italic">
+                        <span className="text-[#15803D]">✓</span> {p}
                       </li>
                     ))}
                   </ul>
                 </div>
 
                 {/* 단점 섹션 */}
-                <div className="bg-white/5 border border-white/5 rounded-2xl p-5 space-y-4">
-                  <h4 className="text-[#EF4444] font-black text-xs uppercase tracking-widest flex items-center gap-2">
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
+                  <h4 className="text-[#B91C1C] font-black text-xs uppercase tracking-widest flex items-center gap-2">
                     <span className="w-2 h-2 bg-[#EF4444] rounded-full"></span> 단점 (Drawbacks)
                   </h4>
                   <ul className="space-y-2.5">
                     {SERVICE_DETAILS[selectedId].cons.map((c, i) => (
-                      <li key={i} className="text-white/60 text-[13px] leading-snug flex items-start gap-2">
-                        <span className="text-[#EF4444] opacity-50">•</span> {c}
+                      <li key={i} className="text-[#64748B] text-[13px] leading-snug flex items-start gap-2">
+                        <span className="text-[#EF4444]">•</span> {c}
                       </li>
                     ))}
                   </ul>
                 </div>
 
                 {/* 주의사항 섹션 */}
-                <div className="bg-white/5 border border-white/5 rounded-2xl p-5 space-y-4">
-                  <h4 className="text-[#FACC15] font-black text-xs uppercase tracking-widest flex items-center gap-2">
-                    <span className="w-2 h-2 bg-[#FACC15] rounded-full animate-pulse"></span> 주의사항 (Notice)
+                <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-5 space-y-4">
+                  <h4 className="text-[#A16207] font-black text-xs uppercase tracking-widest flex items-center gap-2">
+                    <span className="w-2 h-2 bg-[#FACC15] rounded-full"></span> 주의사항 (Notice)
                   </h4>
                   <ul className="space-y-2.5">
                     {SERVICE_DETAILS[selectedId].cautions.map((ca, i) => (
-                      <li key={i} className="text-white/80 text-[13px] leading-snug flex items-start gap-2">
-                        <span className="text-[#FACC15]">!</span> {ca}
+                      <li key={i} className="text-[#172B42] text-[13px] leading-snug flex items-start gap-2">
+                        <span className="text-[#CA8A04]">!</span> {ca}
                       </li>
                     ))}
                   </ul>
@@ -381,34 +398,34 @@ export default function Home() {
       {/* 중요 공지사항 팝업 레이어 */}
       {isNoticeOpen && (
         <div className="fixed inset-0 z-[500] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setIsNoticeOpen(false)}></div>
-          <div className="relative bg-[#1E293B] border border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col text-white animate-in fade-in zoom-in duration-200">
-            <div className="bg-[#22C55E] px-5 py-3 flex items-center gap-2">
+          <div className="absolute inset-0 bg-[#172B42]/40" onClick={() => setIsNoticeOpen(false)}></div>
+          <div className="relative bg-white border border-[#E2E8F0] rounded-2xl w-full max-w-md overflow-hidden shadow-sm flex flex-col text-[#172B42]">
+            <div className="bg-[#15803D] px-5 py-3 flex items-center gap-2">
               <span className="text-sm">📢</span>
-              <span className="text-xs font-black tracking-wider uppercase text-slate-900">Notice</span>
+              <span className="text-xs font-black tracking-wider uppercase text-white">Notice</span>
             </div>
             <div className="p-6 md:p-8 space-y-4">
-              <h3 className="text-xl font-extrabold text-white tracking-tight break-keep">
+              <h3 className="text-xl font-extrabold text-[#172B42] tracking-tight break-keep">
                 이응도로안전 안내 말씀
               </h3>
-              <div className="text-slate-300 text-sm leading-relaxed space-y-2 break-keep">
+              <div className="text-[#64748B] text-sm leading-relaxed space-y-2 break-keep">
                 <p>안녕하세요. 이응도로안전입니다.</p>
                 <p>도로 차선 도색, 미끄럼방지 포장 등 표준 시방서 규격을 엄격히 지키는 고품질 책임 시공을 약속드립니다. 궁금한 사항은 언제든 문의해 주시기 바랍니다.</p>
               </div>
             </div>
-            <div className="bg-slate-900/50 px-5 py-3.5 border-t border-white/5 flex items-center justify-between text-xs text-slate-400">
+            <div className="bg-[#F8FAFC] px-5 py-3.5 border-t border-[#E2E8F0] flex items-center justify-between text-xs text-[#64748B]">
               <label className="flex items-center gap-2 cursor-pointer select-none group">
                 <input 
                   type="checkbox" 
                   checked={dontShowToday}
                   onChange={(e) => setDontShowToday(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-600 bg-slate-800 text-[#22C55E] focus:ring-[#22C55E] focus:ring-offset-slate-900 transition-colors cursor-pointer"
+                  className="w-4 h-4 rounded border-[#E2E8F0] text-[#15803D] focus:ring-[#15803D] cursor-pointer"
                 />
-                <span className="group-hover:text-white transition-colors">오늘 하루 이 창 열지 않기</span>
+                <span className="group-hover:text-[#172B42] transition-colors">오늘 하루 이 창 열지 않기</span>
               </label>
               <button 
                 onClick={closeNoticePopup} 
-                className="px-4 py-1.5 bg-white/10 hover:bg-[#22C55E] hover:text-white rounded-lg text-white font-bold transition-all text-xs border-none cursor-pointer"
+                className="px-4 py-1.5 bg-white hover:bg-[#15803D] hover:text-white rounded-lg text-[#172B42] font-bold transition-all text-xs border border-[#E2E8F0] cursor-pointer"
               >
                 닫기
               </button>
@@ -423,30 +440,29 @@ export default function Home() {
       </section>
 
       {/* CONTACT */}
-      <section id="contact" className="py-28 md:py-36 px-6 text-center bg-[#020617] relative overflow-hidden border-t border-white/5">
+      <section id="contact" className="py-28 md:py-36 px-6 text-center bg-white relative overflow-hidden border-t border-[#E2E8F0]">
         <div className="max-w-4xl mx-auto space-y-10 relative z-10">
-          <h2 className="text-[#22C55E] text-[10px] font-black tracking-[1.2em] uppercase opacity-60">Get in touch</h2>
-          <p className="text-4xl md:text-6xl font-black tracking-tight text-white">가장 선명하고 안전한 <br />길의 시작.</p>
-          <a href="tel:010-8339-6557" className="text-3xl md:text-5xl font-black border-b border-[#22C55E] hover:text-[#22C55E] transition-all pb-1 text-white inline-block">010.8339.6557</a>
+          <h2 className="text-[#15803D] text-[10px] font-black tracking-[1.2em] uppercase">Get in touch</h2>
+          <p className="text-4xl md:text-6xl font-black tracking-tight text-[#172B42]">가장 선명하고 안전한 <br />길의 시작.</p>
+          <a href="tel:010-8339-6557" className="text-3xl md:text-5xl font-black border-b border-[#15803D] hover:text-[#15803D] transition-all pb-1 text-[#172B42] inline-block">010.8339.6557</a>
         </div>
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[45vw] font-black text-white/[0.012] select-none pointer-events-none uppercase italic">EUNG</div>
       </section>
 
       {/* FOOTER */}
-      <footer className="py-12 px-6 md:px-32 bg-[#0F172A] border-t border-white/5">
+      <footer className="py-12 px-6 md:px-32 bg-[#F4F6F8] border-t border-[#E2E8F0]">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-8">
            <div className="flex items-center gap-6">
              <div className="flex gap-1.5 items-center">
-               <div className="w-1 h-6 bg-[#EF4444] rounded-full shadow-[0_0_10px_rgba(239,68,68,0.8)]"></div>
-               <div className="w-1 h-6 bg-[#FACC15] rounded-full shadow-[0_0_10px_rgba(250,204,21,0.8)]"></div>
-               <div className="w-1 h-6 bg-[#22C55E] rounded-full shadow-[0_0_10px_rgba(34,197,94,0.8)]"></div>
+               <div className="w-1 h-6 bg-[#EF4444] rounded-full"></div>
+               <div className="w-1 h-6 bg-[#FACC15] rounded-full"></div>
+               <div className="w-1 h-6 bg-[#15803D] rounded-full"></div>
              </div>
-             <div className="flex flex-col text-white">
+             <div className="flex flex-col text-[#172B42]">
                <span className="text-lg font-black uppercase italic">이응도로안전</span>
-               <span className="text-[8px] font-bold text-white/20 tracking-[0.2em]">Precision Engineering Group</span>
+               <span className="text-[8px] font-bold text-[#64748B] tracking-[0.2em]">Precision Engineering Group</span>
              </div>
            </div>
-           <p className="text-[10px] font-bold text-white/30 uppercase tracking-[0.2em]">© 2026 Eung Road Safety</p>
+           <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-[0.2em]">© 2026 Eung Road Safety</p>
         </div>
       </footer>
     </main>

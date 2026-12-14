@@ -1,19 +1,30 @@
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
+import { AdminRole } from './actor';
 
 const COOKIE_NAME = 'eung_admin_session';
 const MAX_AGE_SECONDS = 60 * 60 * 12;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface AdminSession {
-  email: string;
+  role: AdminRole;
+  name: string;
   exp: number;
+  email: string | null;
+  staffId: string | null;
+  accountId: string | null;
+  sessionVersion: number | null;
+}
+
+export function ownerLoginId(): string {
+  return (process.env.ADMIN_LOGIN_ID || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 }
 
 export function isAdminAuthConfigured(): boolean {
-  const email = process.env.ADMIN_EMAIL?.trim() ?? '';
+  const loginId = ownerLoginId();
   const password = process.env.ADMIN_PASSWORD ?? '';
   const secret = process.env.ADMIN_SESSION_SECRET ?? '';
-  return email.length > 0 && password.length >= 8 && secret.length >= 16;
+  return loginId.length >= 3 && password.length >= 4 && secret.length >= 16;
 }
 
 function digest(value: string): Buffer {
@@ -24,13 +35,16 @@ function safeEqual(left: string, right: string): boolean {
   return crypto.timingSafeEqual(digest(left), digest(right));
 }
 
-export function verifyAdminCredentials(email: string, password: string): boolean {
+export function verifyOwnerCredentials(loginId: string, password: string): boolean {
   if (!isAdminAuthConfigured()) return false;
-  const expectedEmail = process.env.ADMIN_EMAIL!.trim().toLowerCase();
-  const expectedPassword = process.env.ADMIN_PASSWORD!;
-  const emailOk = safeEqual(email.trim().toLowerCase(), expectedEmail);
-  const passwordOk = safeEqual(password, expectedPassword);
-  return emailOk && passwordOk;
+  const idOk = safeEqual(loginId.trim().toLowerCase(), ownerLoginId());
+  const passwordOk = safeEqual(password, process.env.ADMIN_PASSWORD ?? '');
+  return idOk && passwordOk;
+}
+
+export function isOwnerLoginId(loginId: string): boolean {
+  if (!isAdminAuthConfigured()) return false;
+  return safeEqual(loginId.trim().toLowerCase(), ownerLoginId());
 }
 
 function sign(payload: string): string {
@@ -40,12 +54,19 @@ function sign(payload: string): string {
     .digest('base64url');
 }
 
-export function createSessionToken(email: string): string {
-  const payload = Buffer.from(
-    JSON.stringify({ email: email.trim().toLowerCase(), exp: Date.now() + MAX_AGE_SECONDS * 1000 }),
-    'utf8'
-  ).toString('base64url');
-  return `${payload}.${sign(payload)}`;
+interface SessionPayload {
+  role?: AdminRole;
+  email?: string;
+  name?: string;
+  staffId?: string;
+  accountId?: string;
+  sessionVersion?: number;
+  exp: number;
+}
+
+export function createSessionToken(payload: SessionPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  return `${encoded}.${sign(encoded)}`;
 }
 
 export function readSessionToken(token: string | undefined): AdminSession | null {
@@ -54,9 +75,34 @@ export function readSessionToken(token: string | undefined): AdminSession | null
   if (!payload || !signature || !safeEqual(signature, sign(payload))) return null;
 
   try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as AdminSession;
-    if (!parsed.email || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
-    return parsed;
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as SessionPayload;
+    if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
+    if (parsed.role === 'employee') {
+      if (!parsed.staffId || !UUID.test(parsed.staffId)) return null;
+      if (!parsed.accountId || !/^[a-z][a-z0-9-]{2,31}$/.test(parsed.accountId)) return null;
+      if (!Number.isInteger(parsed.sessionVersion) || (parsed.sessionVersion ?? 0) < 1) return null;
+      if (!parsed.name?.trim()) return null;
+      return {
+        role: 'employee',
+        name: parsed.name.trim(),
+        exp: parsed.exp,
+        email: null,
+        staffId: parsed.staffId,
+        accountId: parsed.accountId,
+        sessionVersion: parsed.sessionVersion ?? null,
+      };
+    }
+    if (parsed.role && parsed.role !== 'owner') return null;
+    if (!parsed.email || typeof parsed.email !== 'string') return null;
+    return {
+      role: 'owner',
+      name: '대표',
+      exp: parsed.exp,
+      email: parsed.email.trim().toLowerCase(),
+      staffId: null,
+      accountId: null,
+      sessionVersion: null,
+    };
   } catch {
     return null;
   }
@@ -67,15 +113,40 @@ export async function getAdminSession(): Promise<AdminSession | null> {
   return readSessionToken(jar.get(COOKIE_NAME)?.value);
 }
 
-export async function setAdminSession(email: string): Promise<void> {
+async function writeSession(token: string): Promise<void> {
   const jar = await cookies();
-  jar.set(COOKIE_NAME, createSessionToken(email), {
+  jar.set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
     path: '/',
     maxAge: MAX_AGE_SECONDS,
   });
+}
+
+export async function setOwnerSession(loginId: string): Promise<void> {
+  await writeSession(createSessionToken({
+    role: 'owner',
+    email: loginId.trim().toLowerCase(),
+    name: '대표',
+    exp: Date.now() + MAX_AGE_SECONDS * 1000,
+  }));
+}
+
+export async function setEmployeeSession(input: {
+  staffId: string;
+  accountId: string;
+  name: string;
+  sessionVersion: number;
+}): Promise<void> {
+  await writeSession(createSessionToken({
+    role: 'employee',
+    staffId: input.staffId,
+    accountId: input.accountId,
+    name: input.name.trim(),
+    sessionVersion: input.sessionVersion,
+    exp: Date.now() + MAX_AGE_SECONDS * 1000,
+  }));
 }
 
 export async function clearAdminSession(): Promise<void> {

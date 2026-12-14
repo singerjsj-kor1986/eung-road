@@ -1,16 +1,35 @@
 import { WeatherIconKind } from '@/lib/weather/types';
 
-const WEATHER_TONE: Record<WeatherIconKind, string> = {
-  clear: 'text-[#FACC15]',
-  partly: 'text-slate-400',
-  cloudy: 'text-slate-400',
-  rain: 'text-[#60A5FA]',
-  shower: 'text-[#60A5FA]',
-  snow: 'text-white',
-  sleet: 'text-[#E2E8F0]',
+const WEATHER_TONE: Record<'dark' | 'light', Record<WeatherIconKind, string>> = {
+  dark: {
+    clear: 'text-[#FACC15]',
+    partly: 'text-slate-400',
+    cloudy: 'text-slate-400',
+    rain: 'text-[#60A5FA]',
+    shower: 'text-[#60A5FA]',
+    snow: 'text-white',
+    sleet: 'text-[#E2E8F0]',
+  },
+  light: {
+    clear: 'text-[#CA8A04]',
+    partly: 'text-[#64748B]',
+    cloudy: 'text-[#64748B]',
+    rain: 'text-[#2563EB]',
+    shower: 'text-[#2563EB]',
+    snow: 'text-[#0284C7]',
+    sleet: 'text-[#0369A1]',
+  },
 };
 
-export function WeatherIcon({ kind, className = 'h-4 w-4' }: { kind: WeatherIconKind | null; className?: string }) {
+export function WeatherIcon({
+  kind,
+  className = 'h-4 w-4',
+  tone = 'dark',
+}: {
+  kind: WeatherIconKind | null;
+  className?: string;
+  tone?: 'dark' | 'light';
+}) {
   if (!kind) return null;
   const common = {
     viewBox: '0 0 24 24',
@@ -19,7 +38,7 @@ export function WeatherIcon({ kind, className = 'h-4 w-4' }: { kind: WeatherIcon
     strokeWidth: 2,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
-    className: `${WEATHER_TONE[kind]} ${className}`,
+    className: `${WEATHER_TONE[tone][kind]} ${className}`,
     'aria-hidden': true,
   };
 
@@ -61,17 +80,22 @@ export function TemperatureRange({
   tmin,
   tmax,
   className = '',
+  tone = 'dark',
 }: {
   tmin: number | null;
   tmax: number | null;
   className?: string;
+  tone?: 'dark' | 'light';
 }) {
   if (tmin === null && tmax === null) return null;
+  const minClass = tone === 'light' ? 'text-[#0284C7]' : 'text-[#7DD3FC]';
+  const maxClass = tone === 'light' ? 'text-[#DC2626]' : 'text-[#FCA5A5]';
+  const splitClass = tone === 'light' ? 'text-[#94A3B8]' : 'text-white/35';
   return (
     <span className={`inline-flex items-baseline gap-0.5 whitespace-nowrap font-bold leading-none ${className}`}>
-      {tmin !== null && <span className="text-[#7DD3FC]">{tmin}°</span>}
-      {tmin !== null && tmax !== null && <span className="text-white/35">/</span>}
-      {tmax !== null && <span className="text-[#FCA5A5]">{tmax}°</span>}
+      {tmin !== null && <span className={minClass}>{tmin}°</span>}
+      {tmin !== null && tmax !== null && <span className={splitClass}>/</span>}
+      {tmax !== null && <span className={maxClass}>{tmax}°</span>}
     </span>
   );
 }

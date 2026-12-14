@@ -20,7 +20,10 @@ export async function PATCH(request: Request, context: RouteContext) {
 
   try {
     const { id } = await context.params;
-    const result = await updateFieldJob(id, parseFieldJobInput(await request.json()));
+    const result = await updateFieldJob(id, parseFieldJobInput(await request.json()), {
+      staffId: auth.actor.staffId,
+      name: auth.actor.name,
+    });
     return NextResponse.json({ ok: true, job: result.job, warnings: result.warnings });
   } catch (error) {
     return adminError(error instanceof Error ? error.message : '현장을 수정하지 못했습니다.', 400);

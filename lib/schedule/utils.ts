@@ -237,14 +237,17 @@ export function compactRegionLabel(regions: string[]): string | null {
 /**
  * 날짜별 최종 표시 상태 및 지역 정보를 계산합니다.
  * - 오늘 이전 날짜: 항상 'past' (지난 날짜, 회색)
- * - 실제 일정 데이터 연동 전 또는 일정 미등록 날짜: 'unconfirmed' ('일정 확인 필요')
- * - 실제 일정 데이터가 있는 날짜: 해당 상태 및 시·군·구 정제 지역 반환
+ * - 연결 전, 조회 중, 연결 실패: 'unconfirmed' ('일정 확인 필요')
+ * - 공개 일정이 있는 날짜: 해당 상태와 시·군·구
+ * - 비공개 일정만 있는 날짜: 'coordinating' (지역은 표시하지 않음)
+ * - 오늘 이후이면서 등록 현장이 없는 날짜: 'available'
  */
 export function resolveDaySchedule(
   dateKey: string,
   todayKey: string,
   itemsByDate: Record<string, WorkScheduleItem>,
-  isConnected: boolean
+  isConnected: boolean,
+  privateDates?: ReadonlySet<string>
 ): ResolvedDaySchedule {
   if (dateKey < todayKey) {
     const pastItem = itemsByDate[dateKey] ?? null;
@@ -256,8 +259,7 @@ export function resolveDaySchedule(
     };
   }
 
-  const item = isConnected ? itemsByDate[dateKey] ?? null : null;
-  if (!item) {
+  if (!isConnected) {
     return {
       dateKey,
       status: 'unconfirmed',
@@ -266,11 +268,30 @@ export function resolveDaySchedule(
     };
   }
 
+  const item = itemsByDate[dateKey] ?? null;
+  if (item) {
+    return {
+      dateKey,
+      status: item.status,
+      displayRegion: extractSiGunGu(item.region),
+      item,
+    };
+  }
+
+  if (privateDates?.has(dateKey)) {
+    return {
+      dateKey,
+      status: 'coordinating',
+      displayRegion: null,
+      item: null,
+    };
+  }
+
   return {
     dateKey,
-    status: item.status,
-    displayRegion: extractSiGunGu(item.region),
-    item,
+    status: 'available',
+    displayRegion: null,
+    item: null,
   };
 }
 
