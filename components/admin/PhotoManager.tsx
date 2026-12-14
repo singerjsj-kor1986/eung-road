@@ -23,6 +23,13 @@ function dateLabel(photo: FieldPhoto): string {
   return photo.capturedAt ? `촬영 ${photo.capturedAt} · ${uploaded}` : `촬영일 없음 · ${uploaded}`;
 }
 
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0B';
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
 function putFile(url: string, file: Blob, contentType: string, onProgress: (value: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -158,7 +165,7 @@ function PhotoEditor({ photo, onChange, onDelete, onOpen }: {
           <span className="rounded-full bg-white/10 px-2 py-1 text-[11px] font-black">
             {PHOTO_PHASES.find((item) => item.id === photo.phase)?.label}
           </span>
-          <span className="text-right text-[11px] leading-relaxed text-white/50">{dateLabel(photo)}</span>
+          <span className="text-right text-[11px] leading-relaxed text-white/50">{dateLabel(photo)} · {formatBytes(photo.byteSize)}</span>
         </div>
         <label className="block text-[11px] font-bold text-white/45">
           구분
@@ -211,14 +218,16 @@ export function PhotoBoard({ jobs, loading, initialJobId }: { jobs: FieldJob[]; 
     };
   }, [jobs.length]);
 
-  if (loading) return <p className="text-sm text-white/40">불러오는 중...</p>;
-  if (jobs.length === 0) return <p className="rounded-2xl border border-white/10 px-4 py-6 text-center text-sm text-white/45">등록된 현장이 없습니다. 현장을 먼저 등록하세요.</p>;
+  if (loading) return <p className="text-sm text-[#64748B]">불러오는 중...</p>;
+  const shown = initialJobId ? jobs.filter((job) => job.id === initialJobId) : jobs;
+  if (shown.length === 0) return <p className="rounded-2xl border border-[#E2E8F0] bg-white px-4 py-6 text-center text-sm text-[#64748B]">{initialJobId ? '사진을 연결할 현장을 찾지 못했습니다.' : '등록된 현장이 없습니다. 현장을 먼저 등록하세요.'}</p>;
 
   return (
     <div className="space-y-3">
-      <p className="text-xs leading-relaxed text-white/45">현장 사진은 로그인한 관리자만 볼 수 있으며 홈페이지에 자동으로 공개되지 않습니다.</p>
-      {jobs.map((job) => {
-        const open = openId === job.id;
+      {initialJobId && <p className="text-sm font-black text-[#172B42]">{shown[0]?.siteName} 사진</p>}
+      <p className="text-xs leading-relaxed text-[#64748B]">현장 사진은 로그인한 관리자만 볼 수 있으며 홈페이지에 자동으로 공개되지 않습니다.</p>
+      {shown.map((job) => {
+        const open = initialJobId ? true : openId === job.id;
         return (
           <section key={job.id} id={`job-photo-${job.id}`} className="rounded-3xl border border-white/10 bg-[#020617] p-4">
             <button type="button" onClick={() => setOpenId(open ? null : job.id)} className="flex w-full items-start justify-between gap-3 text-left">
@@ -406,9 +415,12 @@ function JobPhotos({ jobId, onCount }: { jobId: string; onCount: (count: number)
           )}
         </div>
       ))}
+      <p className="text-xs font-bold text-white/70">
+        전체 {photos.length}장 · {formatBytes(photos.reduce((sum, photo) => sum + (photo.byteSize || 0), 0))}
+        {PHOTO_PHASES.map((item) => ` · ${item.label} ${photos.filter((photo) => photo.phase === item.id).length}`)}
+      </p>
       {PHOTO_PHASES.map((item) => {
         const group = photos.filter((photo) => photo.phase === item.id);
-        if (group.length === 0) return null;
         return (
           <div key={item.id} className="space-y-2">
             <h3 className="text-sm font-black">{item.label} {group.length}</h3>

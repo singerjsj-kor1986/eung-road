@@ -8,12 +8,13 @@ export default async function AdminPanelLayout({ children }: { children: React.R
   const auth = await resolveAdminActor();
   if (auth.unavailable) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#0F172A] px-6 text-center text-white">
-        <p className="max-w-sm text-sm leading-relaxed text-white/70">{auth.unavailable}</p>
+      <main className="field-admin flex min-h-screen items-center justify-center bg-[#F4F6F8] px-6 text-center text-[#172B42]">
+        <p className="max-w-sm text-sm leading-relaxed text-[#475569]">{auth.unavailable}</p>
       </main>
     );
   }
   if (!auth.actor) redirect('/admin/login');
+  if (auth.actor.role === 'daily') redirect('/daily');
   return (
     <AdminShell
       name={auth.actor.name}

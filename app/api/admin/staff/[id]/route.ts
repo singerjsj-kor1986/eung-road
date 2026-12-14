@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { recordAccountEvent } from '@/lib/admin/accountLog';
 import { adminError, requireOwner } from '@/lib/admin/http';
 import { setStaffActive, StaffStoreError, updateStaffAccount } from '@/lib/admin/staffStore';
 
@@ -18,17 +19,34 @@ export async function POST(request: Request, context: RouteContext) {
       displayName?: string;
       accountId?: string;
       password?: string;
+      accessLevel?: string;
     };
+    const actorAccountId = auth.actor.accountId || auth.actor.email || 'owner';
     if (body.action === 'update') {
+      const password = body.password ? String(body.password) : '';
+      const accessLevel = body.accessLevel === 'admin' ? 'admin' : body.accessLevel === 'staff' ? 'staff' : undefined;
       const staff = await updateStaffAccount(id, {
         displayName: String(body.displayName ?? ''),
         accountId: String(body.accountId ?? ''),
-        password: body.password ? String(body.password) : '',
+        password,
+        accessLevel,
+      });
+      await recordAccountEvent({
+        actorRole: 'owner',
+        actorAccountId,
+        action: password ? 'staff_password_reset' : 'staff_updated',
+        targetAccountId: staff.accountId,
       });
       return NextResponse.json({ ok: true, staff });
     }
     if (body.action === 'disable' || body.action === 'enable') {
       const staff = await setStaffActive(id, body.action === 'enable');
+      await recordAccountEvent({
+        actorRole: 'owner',
+        actorAccountId,
+        action: body.action === 'enable' ? 'staff_enabled' : 'staff_disabled',
+        targetAccountId: staff.accountId,
+      });
       return NextResponse.json({ ok: true, staff });
     }
     return adminError('요청한 직원 계정 작업을 찾을 수 없습니다.', 400);

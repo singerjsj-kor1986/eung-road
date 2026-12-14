@@ -3,22 +3,70 @@
 import { useState } from 'react';
 
 interface AddressHit {
+  roadAddress: string;
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+interface PlaceHit {
   title: string;
   roadAddress: string;
   address: string;
 }
 
-export default function PlaceSearch({ onUse }: { onUse: (address: string) => void }) {
+export interface AddressPick {
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+function coordinate(value: unknown): number | null {
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function readAddress(item: unknown): AddressHit | null {
+  if (!item || typeof item !== 'object') return null;
+  const row = item as AddressHit;
+  const roadAddress = typeof row.roadAddress === 'string' ? row.roadAddress : '';
+  const address = typeof row.address === 'string' ? row.address : '';
+  if (!roadAddress && !address) return null;
+  return {
+    roadAddress,
+    address,
+    latitude: coordinate(row.latitude),
+    longitude: coordinate(row.longitude),
+  };
+}
+
+function readPlace(item: unknown): PlaceHit | null {
+  if (!item || typeof item !== 'object') return null;
+  const row = item as PlaceHit;
+  const title = typeof row.title === 'string' ? row.title : '';
+  const roadAddress = typeof row.roadAddress === 'string' ? row.roadAddress : '';
+  const address = typeof row.address === 'string' ? row.address : '';
+  if (!title || (!roadAddress && !address)) return null;
+  return { title, roadAddress, address };
+}
+
+export default function PlaceSearch({ onUse }: { onUse: (pick: AddressPick) => void }) {
   const [query, setQuery] = useState('');
-  const [items, setItems] = useState<AddressHit[]>([]);
+  const [addresses, setAddresses] = useState<AddressHit[]>([]);
+  const [places, setPlaces] = useState<PlaceHit[]>([]);
   const [notice, setNotice] = useState('');
   const [searching, setSearching] = useState(false);
+
+  const clearResults = () => {
+    setAddresses([]);
+    setPlaces([]);
+  };
 
   const search = async () => {
     const keyword = query.trim();
     if (!keyword) {
-      setNotice('도로명 또는 지번을 입력하세요.');
-      setItems([]);
+      setNotice('주소 또는 장소명을 입력하세요.');
+      clearResults();
       return;
     }
     setSearching(true);
@@ -27,25 +75,59 @@ export default function PlaceSearch({ onUse }: { onUse: (address: string) => voi
       const response = await fetch(`/api/admin/places?q=${encodeURIComponent(keyword)}`);
       const data = await response.json();
       if (!response.ok) {
-        setItems([]);
+        clearResults();
         setNotice(data.error ?? '검색에 실패했습니다. 주소는 직접 입력할 수 있습니다.');
         return;
       }
-      const next = Array.isArray(data.items) ? (data.items as AddressHit[]).slice(0, 5) : [];
-      setItems(next);
-      setNotice(next.length === 0 ? '검색 결과가 없습니다. 주소는 직접 입력할 수 있습니다.' : '');
+      const nextAddresses = Array.isArray(data.addresses)
+        ? data.addresses.slice(0, 5).flatMap((item: unknown) => {
+          const row = readAddress(item);
+          return row ? [row] : [];
+        })
+        : [];
+      const nextPlaces = Array.isArray(data.places)
+        ? data.places.slice(0, 5).flatMap((item: unknown) => {
+          const row = readPlace(item);
+          return row ? [row] : [];
+        })
+        : [];
+      setAddresses(nextAddresses);
+      setPlaces(nextPlaces);
+      setNotice(nextAddresses.length === 0 && nextPlaces.length === 0
+        ? '검색 결과가 없습니다. 주소는 직접 입력할 수 있습니다.'
+        : '');
     } catch {
-      setItems([]);
+      clearResults();
       setNotice('검색에 실패했습니다. 주소는 직접 입력할 수 있습니다.');
     } finally {
       setSearching(false);
     }
   };
 
-  const choose = (address: string) => {
-    onUse(address);
-    setItems([]);
-    setNotice('주소를 입력했습니다. 상세 위치는 아래에 직접 입력하세요.');
+  const choose = (address: string, latitude: number | null, longitude: number | null) => {
+    onUse({ address, latitude, longitude });
+    clearResults();
+    setNotice('주소를 입력했습니다. 지도에서 핀을 확인한 뒤 필요하면 옮기세요.');
+  };
+
+  const choosePlace = async (address: string) => {
+    setSearching(true);
+    clearResults();
+    try {
+      const response = await fetch(`/api/admin/places?kind=address&q=${encodeURIComponent(address)}`);
+      const data = await response.json().catch(() => null) as { addresses?: unknown } | null;
+      const located = Array.isArray(data?.addresses)
+        ? data.addresses.flatMap((item) => {
+          const row = readAddress(item);
+          return row?.latitude != null && row.longitude != null ? [row] : [];
+        })[0]
+        : undefined;
+      choose(address, located?.latitude ?? null, located?.longitude ?? null);
+    } catch {
+      choose(address, null, null);
+    } finally {
+      setSearching(false);
+    }
   };
 
   return (
@@ -61,8 +143,8 @@ export default function PlaceSearch({ onUse }: { onUse: (address: string) => voi
               void search();
             }
           }}
-          placeholder="도로명 또는 지번"
-          aria-label="주소 검색"
+          placeholder="주소 또는 장소명 검색"
+          aria-label="주소 또는 장소명 검색"
         />
         <button
           type="button"
@@ -74,28 +156,48 @@ export default function PlaceSearch({ onUse }: { onUse: (address: string) => voi
         </button>
       </div>
       {notice && <p className="text-xs leading-relaxed text-white/70">{notice}</p>}
-      {items.length > 0 && (
-        <ul className="space-y-2">
-          {items.map((item, index) => (
-            <li key={`${item.roadAddress}-${item.address}-${index}`} className="rounded-xl border border-white/10 p-2.5">
-              {item.title && <p className="text-sm font-black leading-snug">{item.title}</p>}
-              {item.roadAddress && <p className="mt-1 text-xs leading-relaxed text-white/80">도로명 {item.roadAddress}</p>}
-              {item.address && <p className="mt-1 text-xs leading-relaxed text-white/60">지번 {item.address}</p>}
-              <div className="mt-2 flex gap-2">
+      {addresses.length > 0 && (
+        <section className="space-y-2">
+          <p className="text-xs font-black text-white/50">주소</p>
+          <ul className="space-y-2">
+            {addresses.map((item, index) => (
+              <li key={`${item.roadAddress}-${item.address}-${index}`} className="space-y-1 rounded-xl border border-white/10 p-2.5">
                 {item.roadAddress && (
-                  <button type="button" className="rounded-lg border border-[#22C55E] px-2.5 py-1.5 text-[11px] font-bold text-[#86EFAC]" onClick={() => choose(item.roadAddress)}>
-                    도로명 입력
+                  <button type="button" className="block w-full rounded-lg px-1 py-1 text-left text-xs font-bold leading-relaxed text-white/80" onClick={() => choose(item.roadAddress, item.latitude, item.longitude)}>
+                    도로명 {item.roadAddress}
                   </button>
                 )}
                 {item.address && item.address !== item.roadAddress && (
-                  <button type="button" className="rounded-lg border border-white/15 px-2.5 py-1.5 text-[11px] font-bold" onClick={() => choose(item.address)}>
-                    지번 입력
+                  <button type="button" className="block w-full rounded-lg px-1 py-1 text-left text-xs leading-relaxed text-white/60" onClick={() => choose(item.address, item.latitude, item.longitude)}>
+                    지번 {item.address}
                   </button>
                 )}
-              </div>
-            </li>
-          ))}
-        </ul>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {places.length > 0 && (
+        <section className="space-y-2">
+          <p className="text-xs font-black text-white/50">장소</p>
+          <ul className="space-y-2">
+            {places.map((item, index) => (
+              <li key={`${item.title}-${item.roadAddress}-${index}`} className="space-y-1 rounded-xl border border-white/10 p-2.5">
+                <p className="px-1 text-sm font-black leading-snug">{item.title}</p>
+                {item.roadAddress && (
+                  <button type="button" disabled={searching} className="block w-full rounded-lg px-1 py-1 text-left text-xs font-bold leading-relaxed text-white/80 disabled:opacity-60" onClick={() => void choosePlace(item.roadAddress)}>
+                    도로명 {item.roadAddress}
+                  </button>
+                )}
+                {item.address && item.address !== item.roadAddress && (
+                  <button type="button" disabled={searching} className="block w-full rounded-lg px-1 py-1 text-left text-xs leading-relaxed text-white/60 disabled:opacity-60" onClick={() => void choosePlace(item.address)}>
+                    지번 {item.address}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );

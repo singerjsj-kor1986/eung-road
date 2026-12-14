@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { accuracyGrade, formatCoordinate, inKorea } from '@/lib/admin/geo';
-import PlaceSearch from '@/components/admin/PlaceSearch';
+import PlaceSearch, { AddressPick } from '@/components/admin/PlaceSearch';
 import NaverFixMap, { hasNaverMapKey } from '@/components/admin/NaverFixMap';
 import { naverDirectionsUrl, naverMapOpenUrl } from '@/lib/admin/naverMap';
 
@@ -45,9 +45,110 @@ export default function LocationFields({
   onPasteMap: () => void;
 }) {
   const [reading, setReading] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const [draft, setDraft] = useState<Measured | null>(null);
   const [origin, setOrigin] = useState<Measured | null>(null);
   const [gpsNotice, setGpsNotice] = useState('');
+  const confirmSeq = useRef(0);
+  const linkRef = useRef<{ address: string; latitude: number; longitude: number } | null>(null);
+
+  const samePoint = (latitude: number, longitude: number) => {
+    const link = linkRef.current;
+    if (!link) return false;
+    return Math.abs(link.latitude - latitude) < 0.000001
+      && Math.abs(link.longitude - longitude) < 0.000001;
+  };
+
+  const rememberLink = (nextAddress: string, latitude: number, longitude: number) => {
+    linkRef.current = { address: nextAddress, latitude, longitude };
+    onAddress(nextAddress);
+  };
+
+  const releaseFix = () => {
+    linkRef.current = null;
+    confirmSeq.current += 1;
+    setDraft(null);
+    setOrigin(null);
+    setResolving(false);
+    onClear();
+  };
+
+  const applySearch = (pick: AddressPick) => {
+    const nextAddress = pick.address.trim();
+    if (!nextAddress) return;
+    const latitude = pick.latitude;
+    const longitude = pick.longitude;
+    if (latitude == null || longitude == null || !inKorea(latitude, longitude)) {
+      releaseFix();
+      onAddress(nextAddress);
+      setGpsNotice('이 주소의 좌표를 확인하지 못했습니다. 주소만 입력했고 이전 좌표는 해제했습니다.');
+      return;
+    }
+    const fix = { latitude, longitude, accuracy: null };
+    confirmSeq.current += 1;
+    setResolving(false);
+    setDraft(fix);
+    setOrigin(fix);
+    onConfirm(fix);
+    rememberLink(nextAddress, latitude, longitude);
+    setGpsNotice('검색한 주소와 좌표로 위치를 옮겼습니다. 핀을 옮긴 뒤에는 위치 확정으로 주소와 맞추세요.');
+  };
+
+  const editAddress = (value: string) => {
+    const linked = linkRef.current;
+    const changed = !linked || value !== linked.address;
+    if (changed && (linked || latitude != null || longitude != null || draft || origin)) {
+      releaseFix();
+      setGpsNotice('주소를 직접 수정했습니다. 이전 좌표는 해제했습니다.');
+    }
+    onAddress(value);
+  };
+
+  const confirmFix = async (fix: Measured) => {
+    if (!inKorea(fix.latitude, fix.longitude)) {
+      setGpsNotice('한국 범위 밖의 좌표는 저장할 수 없습니다.');
+      return;
+    }
+    const seq = ++confirmSeq.current;
+    onConfirm(fix);
+    setResolving(true);
+    setGpsNotice('좌표를 주소로 바꾸는 중입니다.');
+    try {
+      const params = new URLSearchParams({
+        lat: String(fix.latitude),
+        lng: String(fix.longitude),
+      });
+      const response = await fetch(`/api/admin/geocode?${params}`, { cache: 'no-store' });
+      const payload = await response.json().catch(() => null) as { ok?: boolean; address?: unknown; error?: unknown } | null;
+      if (seq !== confirmSeq.current) return;
+      const found = typeof payload?.address === 'string' ? payload.address.trim() : '';
+      if (response.ok && payload?.ok && found) {
+        rememberLink(found, fix.latitude, fix.longitude);
+        setDraft(fix);
+        setOrigin(fix);
+        setGpsNotice('확정한 좌표의 주소로 맞췄습니다. 필요하면 주소를 수정할 수 있습니다.');
+        return;
+      }
+      if (!(linkRef.current?.address === address && samePoint(fix.latitude, fix.longitude))) {
+        linkRef.current = null;
+        if (address.trim()) onAddress('');
+      }
+      const message = typeof payload?.error === 'string' && payload.error.trim()
+        ? payload.error.trim()
+        : '주소를 찾지 못했습니다. 좌표는 유지됩니다. 주소를 직접 바꾸면 좌표 연결은 해제됩니다.';
+      setGpsNotice(message);
+    } catch {
+      if (seq === confirmSeq.current) {
+        if (!(linkRef.current?.address === address && samePoint(fix.latitude, fix.longitude))) {
+          linkRef.current = null;
+          if (address.trim()) onAddress('');
+        }
+        setGpsNotice('주소를 찾지 못했습니다. 좌표는 유지됩니다. 주소를 직접 바꾸면 좌표 연결은 해제됩니다.');
+      }
+    } finally {
+      if (seq === confirmSeq.current) setResolving(false);
+    }
+  };
 
   const measure = () => {
     if (!navigator.geolocation) {
@@ -90,10 +191,10 @@ export default function LocationFields({
 
   return (
     <div className="space-y-2">
-      <PlaceSearch onUse={onAddress} />
+      <PlaceSearch onUse={applySearch} />
       <label className="block space-y-1 text-xs font-bold text-white/55">
         주소
-        <textarea className={`${inputClass} min-h-16`} value={address} onChange={(event) => onAddress(event.target.value)} placeholder="도로명 또는 지번" required />
+        <textarea className={`${inputClass} min-h-16`} value={address} onChange={(event) => editAddress(event.target.value)} placeholder="도로명 또는 지번" required />
       </label>
       <label className="block space-y-1 text-xs font-bold text-white/55">
         상세 위치
@@ -106,17 +207,11 @@ export default function LocationFields({
         {shown && (
           <button
             type="button"
-            className="shrink-0 rounded-xl bg-[#22C55E] px-3 py-2.5 text-sm font-black text-[#020617]"
-            onClick={() => {
-              if (!inKorea(shown.latitude, shown.longitude)) {
-                setGpsNotice('한국 범위 밖의 좌표는 저장할 수 없습니다.');
-                return;
-              }
-              onConfirm(shown);
-              setGpsNotice('위치를 확정했습니다. 현장 저장을 눌러야 기록됩니다.');
-            }}
+            disabled={resolving}
+            className="shrink-0 rounded-xl bg-[#22C55E] px-3 py-2.5 text-sm font-black text-[#020617] disabled:opacity-60"
+            onClick={() => void confirmFix(shown)}
           >
-            위치 확정
+            {resolving ? '주소 확인 중' : '위치 확정'}
           </button>
         )}
       </div>
@@ -129,7 +224,7 @@ export default function LocationFields({
               : `오차 반경 ${Math.round(shown.accuracy)}m · ${accuracyGrade(shown.accuracy)}`}
           </p>
           {latitude != null && longitude != null && (
-            <button type="button" className="mt-1 font-bold text-white/50" onClick={onClear}>확정 좌표 지우기</button>
+            <button type="button" className="mt-1 font-bold text-white/50" onClick={releaseFix}>확정 좌표 지우기</button>
           )}
         </div>
       )}
@@ -137,11 +232,16 @@ export default function LocationFields({
       {mapOrigin && hasNaverMapKey() && (
         <NaverFixMap
           origin={mapOrigin}
-          onMove={(nextLatitude, nextLongitude) => setDraft({
-            latitude: nextLatitude,
-            longitude: nextLongitude,
-            accuracy: origin?.accuracy ?? mapOrigin.accuracy,
-          })}
+          onMove={(nextLatitude, nextLongitude) => {
+            setDraft({
+              latitude: nextLatitude,
+              longitude: nextLongitude,
+              accuracy: origin?.accuracy ?? mapOrigin.accuracy,
+            });
+            confirmSeq.current += 1;
+            setResolving(false);
+            setGpsNotice('핀을 옮겼습니다. 위치 확정을 누르면 이 좌표의 주소를 다시 조회합니다.');
+          }}
         />
       )}
       {mapOrigin && !hasNaverMapKey() && (

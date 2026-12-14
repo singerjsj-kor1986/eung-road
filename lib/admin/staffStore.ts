@@ -1,5 +1,7 @@
 import { AdminActor } from './actor';
 import { getSupabaseServerKey, isFieldDatabaseConfigured } from './repository';
+import { ownerSessionValid } from './ownerAuthRules';
+import { getOwnerState, reservedOwnerAccountId } from './ownerAccount';
 import { AdminSession, ownerLoginId } from './session';
 import {
   hashPassword,
@@ -13,6 +15,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STAFF_MISSING = '직원 계정 저장소가 없습니다. Supabase SQL Editor에서 supabase/staff.sql 을 실행하세요.';
 const MAX_STAFF = 100;
 const ACCOUNT_COLUMNS = 'id,account_id,display_name,status,session_version,approved_at,disabled_at,created_at';
+const ACCESS_SQL = '경리 권한을 저장하려면 Supabase SQL Editor에서 supabase/billing.sql 을 실행하세요. 기존 계정은 바꾸지 않습니다.';
 
 export class StaffStoreError extends Error {
   constructor(message: string, readonly status: number) {
@@ -29,6 +32,7 @@ export interface StaffAccount {
   approvedAt: string | null;
   disabledAt: string | null;
   createdAt: string;
+  accessLevel: 'staff' | 'admin';
 }
 
 interface StaffRow {
@@ -41,13 +45,35 @@ interface StaffRow {
   approved_at?: string | null;
   disabled_at?: string | null;
   created_at: string;
+  access_level?: string | null;
 }
 
 export type StaffLoginResult =
-  | { ok: true; staffId: string; accountId: string; name: string; sessionVersion: number }
-  | { ok: false; inactive: boolean };
+  | { ok: true; staffId: string; accountId: string; name: string; sessionVersion: number; accessLevel: 'staff' | 'admin' }
+  | { ok: false; inactive: boolean; found: boolean };
 
 let dummyPasswordHash: Promise<string> | null = null;
+let accessColumn: boolean | null = null;
+
+async function accessColumnReady(): Promise<boolean> {
+  if (accessColumn !== null) return accessColumn;
+  const base = process.env.SUPABASE_URL?.replace(/\/$/, '');
+  const key = getSupabaseServerKey();
+  if (!base || !key) {
+    accessColumn = false;
+    return false;
+  }
+  const response = await fetch(`${base}/rest/v1/staff_accounts?select=access_level&limit=1`, {
+    cache: 'no-store',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' },
+  });
+  accessColumn = response.ok;
+  return accessColumn;
+}
+
+function accessLevelOf(row: StaffRow): StaffAccount['accessLevel'] {
+  return row.access_level === 'admin' ? 'admin' : 'staff';
+}
 
 function assertUuid(value: string) {
   if (!UUID.test(value)) throw new StaffStoreError('직원 식별자가 올바르지 않습니다.', 400);
@@ -92,17 +118,29 @@ function toAccount(row: StaffRow): StaffAccount {
     approvedAt: row.approved_at ?? null,
     disabledAt: row.disabled_at ?? null,
     createdAt: row.created_at,
+    accessLevel: accessLevelOf(row),
   };
 }
 
-function reservedAccountId(accountId: string) {
-  if (accountId === ownerLoginId()) {
+async function reservedAccountId(accountId: string) {
+  const ownerId = await reservedOwnerAccountId(ownerLoginId());
+  if (ownerId && accountId === ownerId) {
     throw new StaffStoreError('대표 아이디와 같은 아이디는 사용할 수 없습니다.', 400);
+  }
+  const { dailyAccountTaken } = await import('./dailyStore');
+  if (await dailyAccountTaken(accountId)) {
+    throw new StaffStoreError('일용직 아이디와 같은 아이디는 사용할 수 없습니다.', 400);
   }
 }
 
+async function accountColumns(includePassword = false): Promise<string> {
+  const access = (await accessColumnReady()) ? ',access_level' : '';
+  const columns = `${ACCOUNT_COLUMNS}${access}`;
+  return includePassword ? `${columns},password_hash` : columns;
+}
+
 async function readStaff(filter: string, includePassword = false): Promise<StaffRow | null> {
-  const columns = includePassword ? `${ACCOUNT_COLUMNS},password_hash` : ACCOUNT_COLUMNS;
+  const columns = await accountColumns(includePassword);
   const response = await staffRest(`staff_accounts?${filter}&select=${columns}`, {
     headers: { Accept: 'application/json' },
   });
@@ -116,7 +154,8 @@ async function rejectPassword(password: string): Promise<void> {
 }
 
 export async function listStaffAccounts(): Promise<StaffAccount[]> {
-  const response = await staffRest(`staff_accounts?select=${ACCOUNT_COLUMNS}&order=created_at.asc`, {
+  const columns = await accountColumns();
+  const response = await staffRest(`staff_accounts?select=${columns}&order=created_at.asc`, {
     headers: { Accept: 'application/json' },
   });
   const rows = (await response.json()) as StaffRow[];
@@ -130,15 +169,29 @@ export async function getStaffById(id: string): Promise<StaffRow | null> {
 
 export async function actorFromSession(session: AdminSession): Promise<AdminActor | null> {
   if (session.role === 'owner') {
-    if (!session.email) return null;
-    return { role: 'owner', name: '대표', email: session.email, staffId: null, accountId: null };
+    const owner = await getOwnerState();
+    const sessionAccountId = session.accountId || session.email;
+    const valid = ownerSessionValid({
+      migrated: owner.migrated,
+      sessionVersion: session.sessionVersion,
+      storedVersion: owner.migrated ? owner.sessionVersion : null,
+      sessionAccountId,
+      ownerAccountId: owner.migrated ? owner.accountId : null,
+    });
+    if (!valid || !sessionAccountId) return null;
+    const accountId = owner.migrated ? owner.accountId : sessionAccountId;
+    return { role: 'owner', name: '대표', email: accountId, staffId: null, accountId };
+  }
+  if (session.role === 'daily') {
+    const { loadDailyActor } = await import('./dailyStore');
+    return loadDailyActor(session);
   }
   if (!session.staffId || session.sessionVersion === null || !session.accountId) return null;
   const row = await getStaffById(session.staffId);
   if (!row || row.status !== 'active' || row.session_version !== session.sessionVersion) return null;
   if (row.account_id !== session.accountId) return null;
   return {
-    role: 'employee',
+    role: accessLevelOf(row) === 'admin' ? 'bookkeeper' : 'employee',
     name: row.display_name,
     email: null,
     staffId: row.id,
@@ -152,7 +205,7 @@ export async function authenticateStaff(loginId: string, password: string): Prom
     accountId = normalizeAccountId(loginId);
   } catch {
     await rejectPassword(password);
-    return { ok: false, inactive: false };
+    return { ok: false, inactive: false, found: false };
   }
   const row = await readStaff(`account_id=eq.${accountId}`, true);
   let candidate = password;
@@ -160,31 +213,40 @@ export async function authenticateStaff(loginId: string, password: string): Prom
     candidate = normalizePassword(password);
   } catch {
     await rejectPassword(password);
-    return { ok: false, inactive: false };
+    return { ok: false, inactive: false, found: false };
   }
   const matched = row?.password_hash ? await verifyPassword(candidate, row.password_hash) : false;
   if (!row?.password_hash || !matched) {
     if (!row?.password_hash) await rejectPassword(password);
-    return { ok: false, inactive: false };
+    return { ok: false, inactive: false, found: Boolean(row) };
   }
-  if (row.status !== 'active') return { ok: false, inactive: true };
+  if (row.status !== 'active') return { ok: false, inactive: true, found: true };
   return {
     ok: true,
     staffId: row.id,
     accountId: row.account_id,
     name: row.display_name,
     sessionVersion: row.session_version,
+    accessLevel: accessLevelOf(row),
   };
 }
 
-export async function createStaffAccount(displayName: string, accountId: string, password: string): Promise<StaffAccount> {
+export async function createStaffAccount(
+  displayName: string,
+  accountId: string,
+  password: string,
+  accessLevel: StaffAccount['accessLevel'] = 'staff',
+): Promise<StaffAccount> {
   const name = normalizeDisplayName(displayName);
   const id = normalizeAccountId(accountId);
-  reservedAccountId(id);
+  await reservedAccountId(id);
   const secret = normalizePassword(password);
   const existing = await listStaffAccounts();
   if (existing.length >= MAX_STAFF) {
     throw new StaffStoreError('직원 계정은 100개까지 등록할 수 있습니다.', 400);
+  }
+  if (!(await accessColumnReady())) {
+    if (accessLevel === 'admin') throw new StaffStoreError(ACCESS_SQL, 503);
   }
   const response = await staffRest('staff_accounts', {
     method: 'POST',
@@ -196,6 +258,7 @@ export async function createStaffAccount(displayName: string, accountId: string,
       session_version: 1,
       password_hash: await hashPassword(secret),
       approved_at: new Date().toISOString(),
+      ...((await accessColumnReady()) ? { access_level: accessLevel } : {}),
     }),
   });
   const rows = (await response.json()) as StaffRow[];
@@ -216,18 +279,23 @@ async function patchStaff(id: string, values: Record<string, unknown>): Promise<
 
 export async function updateStaffAccount(
   id: string,
-  input: { displayName: string; accountId: string; password?: string }
+  input: { displayName: string; accountId: string; password?: string; accessLevel?: StaffAccount['accessLevel'] }
 ): Promise<StaffAccount> {
   const current = await getStaffById(id);
   if (!current) throw new StaffStoreError('직원 계정을 찾지 못했습니다.', 404);
   const name = normalizeDisplayName(input.displayName);
   const accountId = normalizeAccountId(input.accountId);
-  reservedAccountId(accountId);
+  await reservedAccountId(accountId);
   const nextPassword = input.password ? normalizePassword(input.password) : '';
   const values: Record<string, unknown> = {
     display_name: name,
     account_id: accountId,
   };
+  if (input.accessLevel && input.accessLevel !== accessLevelOf(current)) {
+    if (!(await accessColumnReady())) throw new StaffStoreError(ACCESS_SQL, 503);
+    values.access_level = input.accessLevel;
+    values.session_version = current.session_version + 1;
+  }
   if (nextPassword || accountId !== current.account_id) {
     values.session_version = current.session_version + 1;
   }
@@ -240,6 +308,42 @@ export async function updateStaffAccount(
     }
   }
   return toAccount(await patchStaff(id, values));
+}
+
+export async function passwordMatchesStaff(staffId: string, password: string): Promise<boolean> {
+  assertUuid(staffId);
+  const row = await readStaff(`id=eq.${staffId}`, true);
+  if (!row?.password_hash) return false;
+  try {
+    return await verifyPassword(normalizePassword(password), row.password_hash);
+  } catch {
+    return false;
+  }
+}
+
+export async function changeOwnStaffPassword(staffId: string, currentPassword: string, newPassword: string, confirmPassword: string): Promise<void> {
+  assertUuid(staffId);
+  if (newPassword !== confirmPassword) throw new StaffStoreError('새 비밀번호 확인이 일치하지 않습니다.', 400);
+  const current = await readStaff(`id=eq.${staffId}`, true);
+  if (!current?.password_hash) throw new StaffStoreError('직원 계정을 찾지 못했습니다.', 404);
+  let currentSecret = '';
+  let nextSecret = '';
+  try {
+    currentSecret = normalizePassword(currentPassword);
+    nextSecret = normalizePassword(newPassword);
+  } catch (error) {
+    throw new StaffStoreError(error instanceof Error ? error.message : '비밀번호를 확인하세요.', 400);
+  }
+  if (!await verifyPassword(currentSecret, current.password_hash)) {
+    throw new StaffStoreError('현재 비밀번호가 올바르지 않습니다.', 401);
+  }
+  if (await verifyPassword(nextSecret, current.password_hash)) {
+    throw new StaffStoreError('새 비밀번호는 현재 비밀번호와 달라야 합니다.', 400);
+  }
+  await patchStaff(staffId, {
+    password_hash: await hashPassword(nextSecret),
+    session_version: current.session_version + 1,
+  });
 }
 
 export async function setStaffActive(id: string, active: boolean): Promise<StaffAccount> {

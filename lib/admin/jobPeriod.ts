@@ -14,6 +14,30 @@ export function addDays(date: string, days: number): string {
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }
 
+/** 시작일로부터 1년 뒤의 같은 달·일. 2월 29일이면 이듬해 2월 28일까지입니다. */
+export function oneYearEnd(start: string): string {
+  const [year, month, day] = start.split('-').map(Number);
+  const anniversary = new Date(Date.UTC(year + 1, month - 1, day));
+  if (anniversary.getUTCMonth() === month - 1) return anniversary.toISOString().slice(0, 10);
+  return new Date(Date.UTC(year + 1, month, 0)).toISOString().slice(0, 10);
+}
+
+export function withinOneYear(start: string, end: string): boolean {
+  return isDateKey(start) && isDateKey(end) && end >= start && end <= oneYearEnd(start);
+}
+
+export function recentRange(today: string, days: number): { from: string; to: string } {
+  return { from: addDays(today, 1 - days), to: today };
+}
+
+export function currentMonthRange(today: string): { from: string; to: string } {
+  const [year, month] = today.split('-').map(Number);
+  return {
+    from: `${today.slice(0, 8)}01`,
+    to: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
+  };
+}
+
 export function inclusiveDays(start: string, end: string): number {
   const [ys, ms, ds] = start.split('-').map(Number);
   const [ye, me, de] = end.split('-').map(Number);

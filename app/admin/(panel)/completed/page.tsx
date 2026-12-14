@@ -1,5 +1,7 @@
-import FieldManager from '@/components/admin/FieldManager';
+import { redirect } from 'next/navigation';
 
-export default function AdminCompletedPage() {
-  return <FieldManager mode="completed" />;
+export const dynamic = 'force-dynamic';
+
+export default function CompletedPage() {
+  redirect('/admin/billing');
 }

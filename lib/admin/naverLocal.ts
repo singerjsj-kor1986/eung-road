@@ -31,7 +31,6 @@ export async function searchNaverLocal(query: string): Promise<NaverLocalItem[]>
   url.searchParams.set('query', query);
   url.searchParams.set('display', '5');
   url.searchParams.set('start', '1');
-  url.searchParams.set('sort', 'random');
   url.searchParams.set('format', 'json');
 
   const response = await fetch(url, {

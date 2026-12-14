@@ -448,6 +448,11 @@ export async function updateFieldJob(id: string, input: FieldJobInput, author: J
   const previous = (await listFieldJobs()).find((job) => job.id === id);
   const base = ready ? withSchedule(input, Math.max(input.workOrder, 1)) : inputToRow(input);
   const withExtras = jobRow(base, input, periodReady, itemsReady, locationReady);
+  if (input.status === 'closed') {
+    withExtras.completed_at = previous?.status === 'closed' && previous.completedAt
+      ? previous.completedAt
+      : new Date().toISOString();
+  }
   const response = await supabaseRest(`field_jobs?id=eq.${id}`, {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },

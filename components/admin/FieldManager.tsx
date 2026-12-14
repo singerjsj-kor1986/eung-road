@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { SCHEDULE_STATUS_META } from '@/lib/schedule/types';
 import { extractSiGunGu, getKoreaTodayKey } from '@/lib/schedule/utils';
@@ -11,6 +11,7 @@ import { compareJobs, findTimeOverlaps } from '@/lib/admin/scheduleOrder';
 import { naverDirectionsUrl, naverMapOpenUrl } from '@/lib/admin/naverMap';
 import LocationFields from '@/components/admin/LocationFields';
 import { accuracyGrade } from '@/lib/admin/geo';
+import { applyPhoneEdit } from '@/lib/admin/phone';
 import { AdminWeatherPoint, AdminWeatherResponse } from '@/lib/weather/types';
 import JobWeather from '@/components/admin/JobWeather';
 import { PhotoBoard } from '@/components/admin/PhotoManager';
@@ -162,7 +163,19 @@ function StartTimeField({ value, onChange }: { value: string; onChange: (value: 
   );
 }
 
-export default function FieldManager({ mode }: { mode: Mode }) {
+function safeLookupReturn(value: string): string | null {
+  let decoded = value;
+  try {
+    decoded = decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+  if (!decoded.startsWith('/admin/lookup')) return null;
+  if (decoded.startsWith('//') || decoded.includes('://') || decoded.includes('\\')) return null;
+  return decoded;
+}
+
+export default function FieldManager({ mode, editId = '', returnTo = '' }: { mode: Mode; editId?: string; returnTo?: string }) {
   const router = useRouter();
   const today = useMemo(() => getKoreaTodayKey(), []);
   const [configured, setConfigured] = useState(false);
@@ -176,6 +189,10 @@ export default function FieldManager({ mode }: { mode: Mode }) {
   const [photoJobId, setPhotoJobId] = useState<string | null>(null);
   const [orderReady, setOrderReady] = useState(true);
   const [excludeDraft, setExcludeDraft] = useState('');
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const phoneCaret = useRef<number | null>(null);
+  const skipDraftWrite = useRef(true);
+  const appliedEdit = useRef('');
 
   const load = async () => {
     setLoading(true);
@@ -205,15 +222,6 @@ export default function FieldManager({ mode }: { mode: Mode }) {
           setConfigured(Boolean(data.configured));
           setOrderReady(data.orderReady !== false);
           setJobs(nextJobs);
-          if (mode === 'jobs') {
-            const pendingId = sessionStorage.getItem('field-admin-edit');
-            const pending = nextJobs.find((job) => job.id === pendingId);
-            if (pending) {
-              sessionStorage.removeItem('field-admin-edit');
-              setEditingId(pending.id);
-              setForm(jobToInput(pending));
-            }
-          }
         }
         setLoading(false);
       })
@@ -277,6 +285,77 @@ export default function FieldManager({ mode }: { mode: Mode }) {
     setForm((current) => ({ ...current, [key]: value }));
   };
 
+  const editPhone = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const cursor = event.target.selectionStart ?? event.target.value.length;
+    const next = applyPhoneEdit(form.contactPhone, event.target.value, cursor);
+    if (next.value === form.contactPhone) {
+      event.target.value = next.value;
+      event.target.setSelectionRange(next.caret, next.caret);
+      return;
+    }
+    phoneCaret.current = next.caret;
+    update('contactPhone', next.value);
+  };
+
+  useLayoutEffect(() => {
+    const input = phoneRef.current;
+    const caret = phoneCaret.current;
+    if (!input || caret == null || document.activeElement !== input) return;
+    input.setSelectionRange(caret, caret);
+    phoneCaret.current = null;
+  }, [form.contactPhone]);
+
+  useEffect(() => {
+    skipDraftWrite.current = true;
+  }, [mode, editId]);
+
+  useEffect(() => {
+    if (mode !== 'jobs' || editId || typeof window === 'undefined') return;
+    const raw = sessionStorage.getItem('field-admin-draft:new');
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as FieldJobInput;
+      if (parsed && typeof parsed.siteName === 'string' && typeof parsed.workDate === 'string') {
+        setForm({ ...EMPTY(today), ...parsed });
+      }
+    } catch {
+      sessionStorage.removeItem('field-admin-draft:new');
+    }
+  }, [mode, editId, today]);
+
+  useEffect(() => {
+    if (mode !== 'jobs' || !editId || loading) return;
+    if (appliedEdit.current === editId) return;
+    appliedEdit.current = editId;
+    const raw = sessionStorage.getItem(`field-admin-draft:${editId}`);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as FieldJobInput;
+        if (parsed && typeof parsed.siteName === 'string') {
+          setEditingId(editId);
+          setForm({ ...EMPTY(today), ...parsed });
+          return;
+        }
+      } catch {
+        sessionStorage.removeItem(`field-admin-draft:${editId}`);
+      }
+    }
+    const job = jobs.find((item) => item.id === editId);
+    if (!job) return;
+    setEditingId(job.id);
+    setForm(jobToInput(job));
+  }, [mode, editId, jobs, loading, today]);
+
+  useEffect(() => {
+    if (mode !== 'jobs') return;
+    if (skipDraftWrite.current) {
+      skipDraftWrite.current = false;
+      return;
+    }
+    const key = editingId ? `field-admin-draft:${editingId}` : 'field-admin-draft:new';
+    sessionStorage.setItem(key, JSON.stringify(form));
+  }, [form, mode, editingId]);
+
   const toggleWorkItem = (id: WorkItemId) => {
     setForm((current) => {
       const next = current.workItems.includes(id)
@@ -297,14 +376,7 @@ export default function FieldManager({ mode }: { mode: Mode }) {
   };
 
   const startEdit = (job: FieldJob) => {
-    if (mode !== 'jobs') {
-      sessionStorage.setItem('field-admin-edit', job.id);
-      router.push('/admin/jobs');
-      return;
-    }
-    setEditingId(job.id);
-    setForm(jobToInput(job));
-    setMessage('');
+    router.push(`/admin/jobs?edit=${job.id}`);
   };
 
   const save = async () => {
@@ -319,10 +391,18 @@ export default function FieldManager({ mode }: { mode: Mode }) {
       setMessage(data.error ?? '저장하지 못했습니다.');
       return;
     }
+    const savedId = editingId;
+    sessionStorage.removeItem('field-admin-draft:new');
+    if (savedId) sessionStorage.removeItem(`field-admin-draft:${savedId}`);
     setEditingId(null);
     setForm(EMPTY(today));
+    const back = safeLookupReturn(returnTo);
+    if (savedId && back) {
+      router.push(back.includes('?') ? `${back}&saved=1` : `${back}?saved=1`);
+      return;
+    }
     const warnings = Array.isArray(data.warnings) ? data.warnings.filter(Boolean).join(' ') : '';
-    setMessage(`저장했습니다. 홈페이지에는 공개 현장의 날짜, 시·군·구, 상태만 전달됩니다.${warnings ? ` ${warnings}` : ''}`);
+    setMessage(`저장했습니다. 다음 현장을 등록할 수 있습니다. 홈페이지에는 공개 현장의 날짜, 시·군·구, 상태만 전달됩니다.${warnings ? ` ${warnings}` : ''}`);
     await load();
   };
 
@@ -422,9 +502,11 @@ export default function FieldManager({ mode }: { mode: Mode }) {
                 type="button"
                 className="text-xs font-bold text-white/50"
                 onClick={() => {
+                  if (editingId) sessionStorage.removeItem(`field-admin-draft:${editingId}`);
                   setEditingId(null);
                   setForm(EMPTY(today));
                   setExcludeDraft('');
+                  router.replace('/admin/jobs');
                 }}
               >
                 새로 등록
@@ -518,7 +600,7 @@ export default function FieldManager({ mode }: { mode: Mode }) {
           </label>
           <label className="block space-y-1 text-xs font-bold text-white/55">
             5. 연락처
-            <input className={inputClass} inputMode="tel" autoComplete="tel" value={form.contactPhone} maxLength={20} onChange={(event) => update('contactPhone', event.target.value)} placeholder="010-0000-0000" />
+            <input ref={phoneRef} className={inputClass} inputMode="tel" autoComplete="tel" value={form.contactPhone} maxLength={20} onChange={editPhone} placeholder="010-0000-0000" />
           </label>
           <div className="space-y-1.5">
             <p className="text-xs font-bold text-white/55">6. 현장 위치</p>
@@ -575,7 +657,7 @@ export default function FieldManager({ mode }: { mode: Mode }) {
 
       {mode === 'photos' && <PhotoBoard jobs={jobs} loading={loading} initialJobId={photoJobId} />}
 
-      {mode !== 'today' && mode !== 'photos' && (
+      {mode !== 'today' && mode !== 'photos' && mode !== 'jobs' && (
         <>
           <SectionTitle
             title={mode === 'completed' ? '완료 현장' : mode === 'schedule' ? '시공 일정' : '등록된 현장'}

@@ -4,14 +4,19 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { AdminRole } from '@/lib/admin/actor';
+import BrandMark from '@/components/admin/BrandMark';
 
-const NAV = [
-  { href: '/admin', label: '오늘' },
-  { href: '/admin/jobs', label: '현장' },
-  { href: '/admin/schedule', label: '일정' },
-  { href: '/admin/performance', label: '실적' },
-  { href: '/admin/photos', label: '사진' },
-  { href: '/admin/completed', label: '완료' },
+const FIELD_NAV = [
+  { href: '/admin', label: '일정' },
+  { href: '/admin/jobs', label: '현장등록' },
+  { href: '/admin/lookup', label: '현장조회' },
+];
+
+const MANAGER_NAV = [
+  ...FIELD_NAV,
+  { href: '/admin/billing', label: '대금관리' },
+  { href: '/admin/daily', label: '일용직' },
+  { href: '/admin/account', label: '계정' },
 ];
 
 export default function AdminShell({
@@ -28,7 +33,7 @@ export default function AdminShell({
   const pathname = usePathname();
   const router = useRouter();
   const [displayName, setDisplayName] = useState(name);
-  const nav = role === 'owner' ? [...NAV, { href: '/admin/staff', label: '직원' }] : NAV;
+  const nav = role === 'employee' || role === 'daily' ? FIELD_NAV : MANAGER_NAV;
 
   useEffect(() => {
     let stopped = false;
@@ -41,8 +46,9 @@ export default function AdminShell({
         return;
       }
       if (!response.ok) return;
-      const data = (await response.json()) as { name?: string };
+      const data = (await response.json()) as { name?: string; role?: string };
       if (data.name) setDisplayName(data.name);
+      if (data.role && data.role !== role) router.refresh();
     };
     const timer = window.setInterval(check, 20000);
     window.addEventListener('focus', check);
@@ -51,7 +57,7 @@ export default function AdminShell({
       window.clearInterval(timer);
       window.removeEventListener('focus', check);
     };
-  }, [router]);
+  }, [router, role]);
 
   const logout = async () => {
     await fetch('/api/admin/logout', { method: 'POST' });
@@ -60,39 +66,39 @@ export default function AdminShell({
   };
 
   return (
-    <div className="min-h-screen bg-[#0F172A] text-white">
-      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#0F172A]/95 backdrop-blur px-4 py-3">
-        <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[10px] font-black tracking-[0.35em] text-[#22C55E]">FIELD ADMIN</p>
-            <h1 className="truncate text-base font-black">이응도로안전 현장관리</h1>
-          </div>
+    <div className="field-admin min-h-screen bg-[#F4F6F8] text-[#172B42]">
+      <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-white px-3 py-2">
+        <div className="mx-auto flex max-w-lg items-center justify-between gap-2">
+          <BrandMark subtitle={`${displayName} · ${detail}`} />
+          <div className="flex shrink-0 items-center gap-1">
+            {role === 'employee' && (
+              <Link href="/admin/password" className="rounded-full border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#172B42]">
+                비밀번호
+              </Link>
+            )}
           <button
             type="button"
             onClick={logout}
-            className="shrink-0 rounded-xl border border-white/10 px-3 py-2 text-xs font-bold text-white/70"
+            className="shrink-0 rounded-full border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-bold text-[#172B42]"
           >
             로그아웃
           </button>
+          </div>
         </div>
-        <p className="mx-auto mt-1 max-w-lg truncate text-[11px] text-white/70">
-          {displayName}
-          <span className="text-white/35"> · {detail}</span>
-        </p>
       </header>
 
-      <main className="mx-auto w-full max-w-lg px-4 pb-28 pt-4">{children}</main>
+      <main className="field-admin-main mx-auto w-full max-w-lg px-3 pt-3">{children}</main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-white/10 bg-[#020617]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-lg overflow-x-auto">
+      <nav className="field-admin-nav fixed inset-x-0 bottom-0 z-20 border-t border-[#E2E8F0] bg-white">
+        <div className="mx-auto grid max-w-lg" style={{ gridTemplateColumns: `repeat(${nav.length}, minmax(0, 1fr))` }}>
           {nav.map((item) => {
-            const active = pathname === item.href;
+            const active = item.href === '/admin' ? pathname === '/admin' : pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`min-w-[3.4rem] flex-1 px-1 py-3 text-center text-[11px] font-black ${
-                  active ? 'text-[#22C55E]' : 'text-white/45'
+                className={`px-0.5 py-2 text-center text-[10px] font-black leading-tight tracking-tight ${
+                  active ? 'text-[#15803D]' : 'text-[#64748B]'
                 }`}
               >
                 {item.label}

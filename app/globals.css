@@ -21,3 +21,77 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* 현장관리 전용. 공개 홈페이지 클래스는 바꾸지 않습니다. */
+.field-admin {
+  background: #F4F6F8;
+  color: #172B42;
+  font-family: Arial, Helvetica, sans-serif;
+  color-scheme: light;
+}
+.field-admin [class*="bg-[#0F172A]"],
+.field-admin [class*="bg-[#020617]"] {
+  background-color: #ffffff;
+}
+.field-admin [class*="bg-white/"] {
+  background-color: #F4F6F8;
+}
+.field-admin [class*="text-white"] {
+  color: #172B42;
+}
+.field-admin [class*="text-white/"] {
+  color: #475569;
+}
+.field-admin [class*="border-white"] {
+  border-color: #E2E8F0;
+}
+.field-admin [class*="bg-[#22C55E]"] {
+  background-color: #15803D;
+  color: #ffffff;
+}
+.field-admin [class*="text-[#22C55E]"],
+.field-admin [class*="text-[#86EFAC]"] {
+  color: #166534;
+}
+.field-admin [class*="border-[#22C55E]"] {
+  border-color: #15803D;
+}
+.field-admin [class*="text-[#FDE68A]"] {
+  color: #92400E;
+}
+.field-admin input,
+.field-admin select,
+.field-admin textarea {
+  color: #172B42;
+  background-color: #ffffff;
+  border-color: #CBD5E1;
+  font-size: 16px;
+}
+.field-admin input::placeholder,
+.field-admin textarea::placeholder {
+  color: #64748B;
+}
+.field-admin-main {
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+}
+.field-admin-nav {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.daily-worker-form {
+  margin-bottom: calc(2.75rem + env(safe-area-inset-bottom, 0px));
+  scroll-margin-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+}
+@media print {
+  .field-admin header,
+  .field-admin nav,
+  .no-print {
+    display: none !important;
+  }
+  .field-admin main {
+    max-width: none;
+    padding: 0;
+  }
+  .photo-sheet {
+    width: 210mm;
+  }
+}

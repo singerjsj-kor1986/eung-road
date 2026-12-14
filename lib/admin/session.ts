@@ -20,11 +20,20 @@ export function ownerLoginId(): string {
   return (process.env.ADMIN_LOGIN_ID || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 }
 
+export function isSessionSecretConfigured(): boolean {
+  return (process.env.ADMIN_SESSION_SECRET ?? '').length >= 16;
+}
+
 export function isAdminAuthConfigured(): boolean {
   const loginId = ownerLoginId();
   const password = process.env.ADMIN_PASSWORD ?? '';
-  const secret = process.env.ADMIN_SESSION_SECRET ?? '';
-  return loginId.length >= 3 && password.length >= 4 && secret.length >= 16;
+  return loginId.length >= 3 && password.length >= 4 && isSessionSecretConfigured();
+}
+
+export function matchesEnvPassword(password: string): boolean {
+  const expected = process.env.ADMIN_PASSWORD ?? '';
+  if (expected.length < 4 || password.length < 4) return false;
+  return safeEqual(password, expected);
 }
 
 function digest(value: string): Buffer {
@@ -70,20 +79,20 @@ export function createSessionToken(payload: SessionPayload): string {
 }
 
 export function readSessionToken(token: string | undefined): AdminSession | null {
-  if (!token || !isAdminAuthConfigured()) return null;
+  if (!token || !isSessionSecretConfigured()) return null;
   const [payload, signature] = token.split('.');
   if (!payload || !signature || !safeEqual(signature, sign(payload))) return null;
 
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as SessionPayload;
     if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
-    if (parsed.role === 'employee') {
+    if (parsed.role === 'employee' || parsed.role === 'bookkeeper' || parsed.role === 'daily') {
       if (!parsed.staffId || !UUID.test(parsed.staffId)) return null;
       if (!parsed.accountId || !/^[a-z][a-z0-9-]{2,31}$/.test(parsed.accountId)) return null;
       if (!Number.isInteger(parsed.sessionVersion) || (parsed.sessionVersion ?? 0) < 1) return null;
       if (!parsed.name?.trim()) return null;
       return {
-        role: 'employee',
+        role: parsed.role,
         name: parsed.name.trim(),
         exp: parsed.exp,
         email: null,
@@ -94,14 +103,15 @@ export function readSessionToken(token: string | undefined): AdminSession | null
     }
     if (parsed.role && parsed.role !== 'owner') return null;
     if (!parsed.email || typeof parsed.email !== 'string') return null;
+    const accountId = (parsed.accountId || parsed.email).trim().toLowerCase();
     return {
       role: 'owner',
       name: '대표',
       exp: parsed.exp,
-      email: parsed.email.trim().toLowerCase(),
+      email: accountId,
       staffId: null,
-      accountId: null,
-      sessionVersion: null,
+      accountId,
+      sessionVersion: Number.isInteger(parsed.sessionVersion) ? parsed.sessionVersion ?? null : null,
     };
   } catch {
     return null;
@@ -124,11 +134,14 @@ async function writeSession(token: string): Promise<void> {
   });
 }
 
-export async function setOwnerSession(loginId: string): Promise<void> {
+export async function setOwnerSession(loginId: string, sessionVersion: number | null = null): Promise<void> {
+  const accountId = loginId.trim().toLowerCase();
   await writeSession(createSessionToken({
     role: 'owner',
-    email: loginId.trim().toLowerCase(),
+    email: accountId,
+    accountId,
     name: '대표',
+    ...(sessionVersion ? { sessionVersion } : {}),
     exp: Date.now() + MAX_AGE_SECONDS * 1000,
   }));
 }
@@ -138,9 +151,10 @@ export async function setEmployeeSession(input: {
   accountId: string;
   name: string;
   sessionVersion: number;
+  role?: 'employee' | 'bookkeeper' | 'daily';
 }): Promise<void> {
   await writeSession(createSessionToken({
-    role: 'employee',
+    role: input.role === 'bookkeeper' ? 'bookkeeper' : input.role === 'daily' ? 'daily' : 'employee',
     staffId: input.staffId,
     accountId: input.accountId,
     name: input.name.trim(),

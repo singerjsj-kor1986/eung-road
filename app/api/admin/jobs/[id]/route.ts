@@ -1,5 +1,6 @@
 import { adminError, requireAdmin } from '@/lib/admin/http';
 import { parseFieldJobInput } from '@/lib/admin/projection';
+import { jobDeletionBlock } from '@/lib/admin/billing';
 import { deletePhotosForJob } from '@/lib/admin/photos';
 import { deleteFieldJob, isFieldDatabaseConfigured, updateFieldJob } from '@/lib/admin/repository';
 import { NextResponse } from 'next/server';
@@ -40,6 +41,8 @@ export async function DELETE(request: Request, context: RouteContext) {
 
   try {
     const { id } = await context.params;
+    const blocked = await jobDeletionBlock(id);
+    if (blocked) return adminError(blocked, 400);
     await deletePhotosForJob(id);
     await deleteFieldJob(id);
     return NextResponse.json({ ok: true });

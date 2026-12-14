@@ -33,7 +33,12 @@ async function authorize(request: Request): Promise<{ error: NextResponse; actor
 }
 
 export async function requireAdmin(request: Request) {
-  return authorize(request);
+  const auth = await authorize(request);
+  if (auth.error) return auth;
+  if (auth.actor.role === 'daily') {
+    return { error: adminError('일용직 계정은 현장관리에 접근할 수 없습니다.', 403), actor: null };
+  }
+  return auth;
 }
 
 export async function requireOwner(request: Request) {
@@ -41,6 +46,26 @@ export async function requireOwner(request: Request) {
   if (auth.error) return auth;
   if (auth.actor.role !== 'owner') {
     return { error: adminError('대표 관리자만 직원 계정을 관리할 수 있습니다.', 403), actor: null };
+  }
+  return auth;
+}
+
+export async function requireDaily(request: Request) {
+  const auth = await authorize(request);
+  if (auth.error) return auth;
+  if (auth.actor.role !== 'daily' || !auth.actor.staffId) {
+    return { error: adminError('일용직 계정만 본인 출퇴근을 사용할 수 있습니다.', 403), actor: null };
+  }
+  const staffId: string = auth.actor.staffId;
+  return { error: null, actor: { ...auth.actor, staffId } };
+}
+
+/** 대표와 경리. 일반 직원과 일용직은 화면과 API 모두에서 거절합니다. */
+export async function requireManager(request: Request) {
+  const auth = await authorize(request);
+  if (auth.error) return auth;
+  if (auth.actor.role !== 'owner' && auth.actor.role !== 'bookkeeper') {
+    return { error: adminError('대금 관리와 경리 정보는 대표 또는 경리만 볼 수 있습니다.', 403), actor: null };
   }
   return auth;
 }

@@ -1,5 +1,6 @@
-import FieldManager from '@/components/admin/FieldManager';
+import AdminScheduleCalendar from '@/components/admin/AdminScheduleCalendar';
 
-export default function AdminHomePage() {
-  return <FieldManager mode="today" />;
+export default async function AdminHomePage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
+  const params = await searchParams;
+  return <AdminScheduleCalendar initialMonth={params.month ?? ''} />;
 }

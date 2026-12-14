@@ -1,5 +1,5 @@
-import FieldManager from '@/components/admin/FieldManager';
+import { redirect } from 'next/navigation';
 
 export default function AdminSchedulePage() {
-  return <FieldManager mode="schedule" />;
+  redirect('/admin/lookup');
 }
