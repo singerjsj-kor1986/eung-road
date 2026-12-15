@@ -2,7 +2,8 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { displayWorkflow, formatWon, lineAmount, summarize, VatMode, WORKFLOW_LABEL, WorkflowStatus } from '@/lib/admin/billingMath';
+import { displayWorkflow, formatWon, summarize, VatMode, WORKFLOW_LABEL, WorkflowStatus } from '@/lib/admin/billingMath';
+import SettlementSheet from '@/components/admin/SettlementSheet';
 import { currentMonthRange, oneYearEnd, recentRange } from '@/lib/admin/jobPeriod';
 import { getKoreaTodayKey } from '@/lib/schedule/utils';
 import { PHOTO_PHASES } from '@/lib/admin/types';
@@ -36,13 +37,6 @@ interface BillingJob {
   dueOn: string;
 }
 
-interface LineDraft {
-  workItem: string;
-  spec: string;
-  unit: string;
-  quantity: string;
-  unitPrice: string;
-}
 
 interface DetailPhoto {
   id: string;
@@ -416,104 +410,7 @@ function DeletedJobs({ onRestored }: { onRestored: () => void }) {
 }
 
 function SettlementView({ jobId, onBack, onChanged }: { jobId: string; onBack: () => void; onChanged: () => void }) {
-  const [lines, setLines] = useState<LineDraft[]>([{ workItem: '', spec: '', unit: '', quantity: '1', unitPrice: '' }]);
-  const [vatMode, setVatMode] = useState<VatMode>('exclusive');
-  const [memo, setMemo] = useState('');
-  const [jobName, setJobName] = useState('');
-  const [message, setMessage] = useState('');
-  const amounts = lines.map((line) => lineAmount(Number(line.quantity) || 0, Number(line.unitPrice) || 0));
-  const money = summarize(amounts, vatMode);
-
-  useEffect(() => {
-    let active = true;
-    fetch(`/api/admin/billing?job=${jobId}`)
-      .then((response) => response.json())
-      .then((data) => {
-        if (!active || !data.job) return;
-        setJobName(data.job.siteName ?? '');
-        setVatMode(data.settlement?.vatMode ?? 'exclusive');
-        setMemo(data.settlement?.memo ?? '');
-        if (data.settlement?.lines?.length) {
-          setLines(data.settlement.lines.map((line: { workItem: string; spec: string; unit: string; quantity: number; unitPrice: number }) => ({
-            workItem: line.workItem,
-            spec: line.spec,
-            unit: line.unit,
-            quantity: String(line.quantity),
-            unitPrice: String(line.unitPrice),
-          })));
-        }
-        if (data.storageReady === false) setMessage('supabase/billing.sql 실행 후 저장할 수 있습니다.');
-      })
-      .catch(() => {
-        if (active) setMessage('정산을 불러오지 못했습니다.');
-      });
-    return () => {
-      active = false;
-    };
-  }, [jobId]);
-
-  const save = async (state: 'draft' | 'confirmed') => {
-    setMessage('');
-    const send = (correctionReason: string) => fetch('/api/admin/billing', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'settlement',
-        jobId,
-        state,
-        vatMode,
-        memo,
-        correctionReason,
-        lines: lines.map((line) => ({ ...line, quantity: Number(line.quantity) || 0, unitPrice: Number(line.unitPrice) || 0 })),
-      }),
-    });
-    let response = await send('');
-    let data = await response.json();
-    if (!response.ok && String(data.error ?? '').includes('정산')) {
-      const reason = window.prompt('청구 또는 입금 이후의 정산 변경 사유');
-      if (reason && reason.trim().length >= 2) {
-        response = await send(reason.trim());
-        data = await response.json();
-      }
-    }
-    setMessage(response.ok ? (state === 'confirmed' ? '정산을 확정했습니다.' : '정산을 임시 저장했습니다.') : (data.error ?? '저장하지 못했습니다.'));
-    if (response.ok) onChanged();
-  };
-
-  return (
-    <div className="fixed inset-0 z-40 overflow-auto bg-[#F4F6F8] p-3 lg:left-56">
-      <button type="button" onClick={onBack} className="text-xs font-bold text-[#15803D]">목록</button>
-      <h2 className="text-lg font-black">정산</h2>
-      <p className="text-sm font-bold">{jobName}</p>
-      <p className="text-[11px] text-[#64748B]">현장 원본은 바꾸지 않습니다. 금액은 수량과 단가로 계산합니다.</p>
-      {lines.map((line, index) => (
-        <div key={index} className="grid grid-cols-2 gap-1 rounded-xl border border-[#E2E8F0] bg-white p-2">
-          <input aria-label="시공 항목" placeholder="시공 항목" value={line.workItem} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, workItem: event.target.value } : item))} className={inputClass} />
-          <input aria-label="규격" placeholder="규격" value={line.spec} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, spec: event.target.value } : item))} className={inputClass} />
-          <input aria-label="단위" placeholder="단위" value={line.unit} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, unit: event.target.value } : item))} className={inputClass} />
-          <input aria-label="수량" placeholder="수량" inputMode="decimal" value={line.quantity} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: event.target.value } : item))} className={inputClass} />
-          <input aria-label="단가" placeholder="단가" inputMode="numeric" value={line.unitPrice} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, unitPrice: event.target.value } : item))} className={inputClass} />
-          <p className="self-center text-xs font-bold">금액 {formatWon(amounts[index] ?? 0)}</p>
-          <button type="button" className="text-left text-[11px] font-bold text-[#B91C1C]" onClick={() => setLines(lines.filter((_, itemIndex) => itemIndex !== index))}>항목 삭제</button>
-        </div>
-      ))}
-      <button type="button" className="text-xs font-bold text-[#15803D]" onClick={() => setLines([...lines, { workItem: '', spec: '', unit: '', quantity: '1', unitPrice: '' }])}>항목 추가</button>
-      <label className="block text-[11px] font-bold">부가세
-        <select value={vatMode} onChange={(event) => setVatMode(event.target.value as VatMode)} className={`${inputClass} mt-1 w-full`}>
-          <option value="exclusive">별도 · 공급가에 10%를 더함</option>
-          <option value="inclusive">포함 · 입력 금액에 부가세가 포함됨</option>
-          <option value="none">없음</option>
-        </select>
-      </label>
-      <p className="text-xs">공급가액 {formatWon(money.supply)} · 부가세 {formatWon(money.vat)} · 합계 {formatWon(money.total)}</p>
-      <textarea aria-label="정산 메모" value={memo} onChange={(event) => setMemo(event.target.value)} placeholder="정산 메모" className="min-h-16 w-full rounded-xl border border-[#E2E8F0] p-2 text-sm" />
-      {message && <p className="text-xs">{message}</p>}
-      <div className="flex gap-1">
-        <button type="button" onClick={() => void save('draft')} className="h-9 flex-1 rounded-full border text-xs font-bold">임시 저장</button>
-        <button type="button" onClick={() => void save('confirmed')} className="h-9 flex-1 rounded-full bg-[#15803D] text-xs font-black text-white">정산 확정</button>
-      </div>
-    </div>
-  );
+  return <SettlementSheet jobId={jobId} onBack={onBack} onChanged={onChanged} />;
 }
 
 function CollectionView({ jobId, today, onBack, onChanged }: { jobId: string; today: string; onBack: () => void; onChanged: () => void }) {

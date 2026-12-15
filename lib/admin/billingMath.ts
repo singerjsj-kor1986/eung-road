@@ -31,7 +31,35 @@ export interface WorkflowInput {
 
 export function lineAmount(quantity: number, unitPrice: number): number {
   if (!Number.isFinite(quantity) || !Number.isFinite(unitPrice)) return 0;
-  return Math.round(quantity * unitPrice);
+  return Math.round(roundQuantity(quantity) * unitPrice);
+}
+
+/** 데이터베이스 numeric(12,3)과 같은 소수점 셋째 자리입니다. */
+export function roundQuantity(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 1000) / 1000;
+}
+
+export type SettlementKind = 'billable' | 'reference' | 'lump';
+
+/**
+ * 참고 물량은 빼니다. 조정금액은 부가세 계산 전에 공급 기준 금액에 반영합니다.
+ * 별도는 조정 후 공급가액의 10%, 포함은 조정 후 총액에서 공급가액을 나눕니다.
+ */
+export function settlementMoney(lines: Array<{ kind?: SettlementKind; quantity: number; unitPrice: number }>, vatMode: VatMode, adjustment = 0) {
+  const base = lines
+    .filter((line) => line.kind !== 'reference')
+    .reduce((sum, line) => sum + lineAmount(line.quantity, line.unitPrice), 0);
+  const adjust = Number.isFinite(adjustment) ? Math.round(adjustment) : 0;
+  if (vatMode === 'inclusive') {
+    const total = base + adjust;
+    const supply = Math.round(total / 1.1);
+    return { base, supply, vat: total - supply, adjustment: adjust, total };
+  }
+  const supply = base + adjust;
+  if (vatMode === 'none') return { base, supply, vat: 0, adjustment: adjust, total: supply };
+  const vat = Math.round(supply * 0.1);
+  return { base, supply, vat, adjustment: adjust, total: supply + vat };
 }
 
 export function summarize(amounts: number[], vatMode: VatMode): MoneySummary {

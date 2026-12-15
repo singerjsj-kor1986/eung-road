@@ -33,6 +33,8 @@ export interface StaffAccount {
   disabledAt: string | null;
   createdAt: string;
   accessLevel: 'staff' | 'admin';
+  deletedAt: string | null;
+  deletedByName: string;
 }
 
 interface StaffRow {
@@ -46,6 +48,8 @@ interface StaffRow {
   disabled_at?: string | null;
   created_at: string;
   access_level?: string | null;
+  deleted_at?: string | null;
+  deleted_by_name?: string | null;
 }
 
 export type StaffLoginResult =
@@ -54,6 +58,8 @@ export type StaffLoginResult =
 
 let dummyPasswordHash: Promise<string> | null = null;
 let accessColumn: boolean | null = null;
+let deletedColumn: boolean | null = null;
+const DELETE_SQL = '계정 삭제를 쓰려면 Supabase SQL Editor에서 supabase/phase3.sql 을 실행하세요. 기존 계정은 지우지 않습니다.';
 
 async function accessColumnReady(): Promise<boolean> {
   if (accessColumn !== null) return accessColumn;
@@ -119,6 +125,8 @@ function toAccount(row: StaffRow): StaffAccount {
     disabledAt: row.disabled_at ?? null,
     createdAt: row.created_at,
     accessLevel: accessLevelOf(row),
+    deletedAt: row.deleted_at ?? null,
+    deletedByName: row.deleted_by_name ?? '',
   };
 }
 
@@ -133,9 +141,26 @@ async function reservedAccountId(accountId: string) {
   }
 }
 
+async function deletedColumnReady(): Promise<boolean> {
+  if (deletedColumn !== null) return deletedColumn;
+  const base = process.env.SUPABASE_URL?.replace(/\/$/, '');
+  const key = getSupabaseServerKey();
+  if (!base || !key) {
+    deletedColumn = false;
+    return false;
+  }
+  const response = await fetch(`${base}/rest/v1/staff_accounts?select=deleted_at&limit=1`, {
+    cache: 'no-store',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' },
+  });
+  deletedColumn = response.ok;
+  return deletedColumn;
+}
+
 async function accountColumns(includePassword = false): Promise<string> {
   const access = (await accessColumnReady()) ? ',access_level' : '';
-  const columns = `${ACCOUNT_COLUMNS}${access}`;
+  const deleted = (await deletedColumnReady()) ? ',deleted_at,deleted_by_name' : '';
+  const columns = `${ACCOUNT_COLUMNS}${access}${deleted}`;
   return includePassword ? `${columns},password_hash` : columns;
 }
 
@@ -153,13 +178,13 @@ async function rejectPassword(password: string): Promise<void> {
   await verifyPassword(password, await dummyPasswordHash);
 }
 
-export async function listStaffAccounts(): Promise<StaffAccount[]> {
+export async function listStaffAccounts(includeDeleted = false): Promise<StaffAccount[]> {
   const columns = await accountColumns();
   const response = await staffRest(`staff_accounts?select=${columns}&order=created_at.asc`, {
     headers: { Accept: 'application/json' },
   });
   const rows = (await response.json()) as StaffRow[];
-  return rows.map(toAccount);
+  return rows.map(toAccount).filter((row) => includeDeleted ? Boolean(row.deletedAt) : !row.deletedAt);
 }
 
 export async function getStaffById(id: string): Promise<StaffRow | null> {
@@ -188,7 +213,7 @@ export async function actorFromSession(session: AdminSession): Promise<AdminActo
   }
   if (!session.staffId || session.sessionVersion === null || !session.accountId) return null;
   const row = await getStaffById(session.staffId);
-  if (!row || row.status !== 'active' || row.session_version !== session.sessionVersion) return null;
+  if (!row || row.deleted_at || row.status !== 'active' || row.session_version !== session.sessionVersion) return null;
   if (row.account_id !== session.accountId) return null;
   return {
     role: accessLevelOf(row) === 'admin' ? 'bookkeeper' : 'employee',
@@ -216,6 +241,7 @@ export async function authenticateStaff(loginId: string, password: string): Prom
     return { ok: false, inactive: false, pending: false, found: false };
   }
   const matched = row?.password_hash ? await verifyPassword(candidate, row.password_hash) : false;
+  if (row?.deleted_at) return { ok: false, inactive: true, pending: false, found: true };
   if (!row?.password_hash || !matched) {
     if (!row?.password_hash) await rejectPassword(password);
     return { ok: false, inactive: false, pending: false, found: Boolean(row) };
@@ -309,6 +335,36 @@ export async function updateStaffAccount(
     }
   }
   return toAccount(await patchStaff(id, values));
+}
+
+export async function deleteStaffAccount(id: string, actorName: string): Promise<StaffAccount> {
+  if (!(await deletedColumnReady())) throw new StaffStoreError(DELETE_SQL, 503);
+  const current = await getStaffById(id);
+  if (!current) throw new StaffStoreError('직원 계정을 찾지 못했습니다.', 404);
+  await reservedAccountId(current.account_id);
+  if (current.deleted_at) throw new StaffStoreError('이미 삭제된 계정입니다.', 400);
+  return toAccount(await patchStaff(id, {
+    status: 'disabled',
+    disabled_at: new Date().toISOString(),
+    deleted_at: new Date().toISOString(),
+    deleted_by_name: actorName.slice(0, 80),
+    session_version: current.session_version + 1,
+  }));
+}
+
+export async function restoreStaffAccount(id: string): Promise<StaffAccount> {
+  if (!(await deletedColumnReady())) throw new StaffStoreError(DELETE_SQL, 503);
+  const current = await getStaffById(id);
+  if (!current?.deleted_at) throw new StaffStoreError('삭제된 계정이 아닙니다.', 404);
+  await reservedAccountId(current.account_id);
+  return toAccount(await patchStaff(id, {
+    status: 'active',
+    approved_at: current.approved_at ?? new Date().toISOString(),
+    disabled_at: null,
+    deleted_at: null,
+    deleted_by_name: '',
+    session_version: current.session_version + 1,
+  }));
 }
 
 export async function passwordMatchesStaff(staffId: string, password: string): Promise<boolean> {

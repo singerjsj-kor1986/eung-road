@@ -2,8 +2,9 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import PlaceSearch from '@/components/admin/PlaceSearch';
+import { loadApprovalCounts } from '@/components/admin/approvalCounts';
 import { applyPhoneEdit } from '@/lib/admin/phone';
-import { formatElapsed, formatKoreaTime, isLongPending, koreaDateTimeLocal, koreaMonthKey, SHIFT_STATUS_LABEL, type ShiftStatus } from '@/lib/admin/dailyRules';
+import { formatElapsed, formatKoreaTime, isLongPending, koreaDateKey, koreaDateTimeLocal, koreaMonthKey, SHIFT_STATUS_LABEL, type ShiftStatus } from '@/lib/admin/dailyRules';
 
 const BANKS = ['국민', '신한', '우리', '하나', '농협', '기업', '카카오뱅크', '케이뱅크', '토스뱅크', '대구', '부산', '경남', '광주', '전북', '제주', '수협', '산업', '우체국', '새마을', '신협'];
 
@@ -62,6 +63,7 @@ const buttonClass = 'rounded-full border border-[#E2E8F0] bg-white px-3 py-2 tex
 
 export default function DailyDesk() {
   const [tab, setTab] = useState<'approve' | 'month' | 'people'>('approve');
+  const today = koreaDateKey(new Date());
   const [month, setMonth] = useState(koreaMonthKey(new Date()));
   const [name, setName] = useState('');
   const [status, setStatus] = useState('all');
@@ -101,6 +103,8 @@ export default function DailyDesk() {
   };
 
   useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (requested === 'approve' || requested === 'month' || requested === 'people') setTab(requested);
     let cancelled = false;
     fetch('/api/admin/jobs')
       .then(async (response) => {
@@ -149,6 +153,7 @@ export default function DailyDesk() {
     }
     setNotice('반영했습니다. 승인된 기록을 고치면 다시 승인이 필요합니다.');
     setSelected(null);
+    void loadApprovalCounts(true);
     await loadShifts();
   };
 
@@ -193,6 +198,9 @@ export default function DailyDesk() {
             </select>
             <button type="button" className={buttonClass} onClick={() => loadShifts()}>조회</button>
             {tab === 'approve' && (
+            <p className="text-xs text-[#64748B]">금일 신청 {shifts.filter((row) => row.status === 'pending' && row.workDate === today).length} · 이전 미승인 {shifts.filter((row) => row.status === 'pending' && row.workDate < today).length} · 확인 필요 {counts.review}</p>
+          )}
+          {tab === 'approve' && (
               <button type="button" className={buttonClass} onClick={() => act('bulk-approve', { id: '' } as Shift)}>정상 일괄 승인</button>
             )}
             {tab === 'month' && (

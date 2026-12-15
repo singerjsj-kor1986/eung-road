@@ -96,7 +96,7 @@ export async function POST(request: Request) {
       state?: 'draft' | 'confirmed';
       vatMode?: VatMode;
       memo?: string;
-      lines?: Array<{ workItem?: string; spec?: string; unit?: string; quantity?: unknown; unitPrice?: unknown }>;
+      lines?: Array<{ workItem?: string; spec?: string; unit?: string; quantity?: unknown; unitPrice?: unknown; kind?: string; note?: string }>;
       amount?: unknown;
       billedOn?: string;
       dueOn?: string;
@@ -104,6 +104,8 @@ export async function POST(request: Request) {
       paymentId?: string;
       correctionReason?: string;
       reason?: string;
+      adjustment?: unknown;
+      expectedUpdatedAt?: string;
       requestId?: string;
       items?: Array<{ photoId?: string; caption?: string }>;
     };
@@ -113,6 +115,8 @@ export async function POST(request: Request) {
         state: body.state === 'confirmed' ? 'confirmed' : 'draft',
         vatMode: body.vatMode ?? 'exclusive',
         memo: body.memo ?? '',
+        adjustment: body.adjustment,
+        expectedUpdatedAt: String(body.expectedUpdatedAt ?? ''),
         lines: Array.isArray(body.lines) ? body.lines : [],
         correctionReason: String(body.correctionReason ?? ''),
       }, auth.actor?.name ?? '');

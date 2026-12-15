@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { loadApprovalCounts } from '@/components/admin/approvalCounts';
 import { useEffect, useState } from 'react';
 
 interface Person {
@@ -25,6 +26,8 @@ export default function PersonnelDesk() {
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const [revealed, setRevealed] = useState('');
+  const [section, setSection] = useState<'home' | 'roster' | 'left'>('home');
+  const [counts, setCounts] = useState({ pending: 0, review: 0, older: 0 });
 
   const load = async () => {
     const response = await fetch('/api/admin/personnel');
@@ -39,6 +42,9 @@ export default function PersonnelDesk() {
 
   useEffect(() => {
     let active = true;
+    loadApprovalCounts(false).then((data) => {
+      if (active && data) setCounts(data);
+    }).catch(() => undefined);
     fetch('/api/admin/personnel').then((response) => response.json()).then((data) => {
       if (!active) return;
       if (data.error) setMessage(data.error);
@@ -86,8 +92,22 @@ export default function PersonnelDesk() {
     window.setTimeout(() => setRevealed(''), 20000);
   };
 
+  const activePeople = people.filter((person) => !person.leave_date);
+  const leftPeople = people.filter((person) => person.leave_date);
+  const shown = section === 'left' ? leftPeople : activePeople;
+  const alertCount = counts.pending + counts.review;
+
   return (
     <div className="space-y-3">
+      {section === 'home' && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button type="button" onClick={() => setSection('roster')} className="min-h-24 rounded-2xl border border-[#E2E8F0] bg-white p-4 text-left"><span className="block text-lg font-black">재직자 명단</span><span className="text-xs text-[#64748B]">직원과 일용직</span></button>
+          <Link href="/admin/daily?tab=approve" className="min-h-24 rounded-2xl border border-[#E2E8F0] bg-white p-4"><span className="block text-lg font-black">일용직 근무승인 {alertCount > 0 ? <b className="text-[#B91C1C]">{alertCount}</b> : null}</span><span className="text-xs text-[#64748B]">금일 {counts.pending} · 이전 {counts.older} · 확인 필요 {counts.review}</span></Link>
+          <Link href="/admin/daily?tab=month" className="min-h-24 rounded-2xl border border-[#E2E8F0] bg-white p-4"><span className="block text-lg font-black">월별 근무현황</span><span className="text-xs text-[#64748B]">승인된 근무만 확정 집계</span></Link>
+          <button type="button" onClick={() => setSection('left')} className="min-h-24 rounded-2xl border border-[#E2E8F0] bg-white p-4 text-left"><span className="block text-lg font-black">퇴사자 관리</span><span className="text-xs text-[#64748B]">퇴사와 계정 삭제는 다릅니다</span></button>
+        </div>
+      )}
+      {section !== 'home' && <button type="button" onClick={() => setSection('home')} className="text-xs font-bold text-[#15803D]">인사 처음으로</button>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-lg font-black">인사관리</h1>
         <div className="flex gap-2 text-xs font-bold">
@@ -106,7 +126,7 @@ export default function PersonnelDesk() {
             </tr>
           </thead>
           <tbody>
-            {people.map((person) => (
+            {(section === 'home' ? [] : shown).map((person) => (
               <tr key={`${person.kind}-${person.id}`}>
                 <td>{person.kind === 'staff' ? (person.access_level === 'admin' ? '경리' : '직원') : '일용직'}</td>
                 <td>{person.display_name}</td>
@@ -128,7 +148,7 @@ export default function PersonnelDesk() {
         </table>
       </div>
       <ul className="space-y-2 lg:hidden">
-        {people.map((person) => (
+        {(section === 'home' ? [] : shown).map((person) => (
           <li key={`${person.kind}-${person.id}`} className="rounded-2xl border border-[#E2E8F0] bg-white p-3">
             <p className="font-black">{person.display_name}</p>
             <p className="text-xs text-[#64748B]">{person.account_id} · {person.phone} · {person.status === 'active' ? '재직' : '중지'}</p>

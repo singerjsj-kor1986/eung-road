@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { recordAccountEvent } from '@/lib/admin/accountLog';
 import { adminError, requireOwner } from '@/lib/admin/http';
-import { setStaffActive, StaffStoreError, updateStaffAccount } from '@/lib/admin/staffStore';
+import { deleteStaffAccount, restoreStaffAccount, setStaffActive, StaffStoreError, updateStaffAccount } from '@/lib/admin/staffStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +37,16 @@ export async function POST(request: Request, context: RouteContext) {
         action: password ? 'staff_password_reset' : 'staff_updated',
         targetAccountId: staff.accountId,
       });
+      return NextResponse.json({ ok: true, staff });
+    }
+    if (body.action === 'delete') {
+      const staff = await deleteStaffAccount(id, auth.actor.name);
+      await recordAccountEvent({ actorRole: 'owner', actorAccountId, action: 'staff_deleted', targetAccountId: staff.accountId });
+      return NextResponse.json({ ok: true, staff });
+    }
+    if (body.action === 'restore') {
+      const staff = await restoreStaffAccount(id);
+      await recordAccountEvent({ actorRole: 'owner', actorAccountId, action: 'staff_restored', targetAccountId: staff.accountId });
       return NextResponse.json({ ok: true, staff });
     }
     if (body.action === 'disable' || body.action === 'enable') {

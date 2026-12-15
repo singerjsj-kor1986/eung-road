@@ -5,10 +5,10 @@ import {
   billedOutstanding,
   deriveWorkflow,
   isOverdue,
-  lineAmount,
   overpaidAmount,
+  roundQuantity,
+  settlementMoney,
   paidTotal,
-  summarize,
   unbilledAmount,
   VatMode,
   WorkflowStatus,
@@ -50,6 +50,8 @@ export interface SettlementLine {
   quantity: number;
   unitPrice: number;
   amount: number;
+  kind: 'billable' | 'reference' | 'lump';
+  note: string;
 }
 
 export interface PaymentRecord {
@@ -74,6 +76,8 @@ interface SettlementRow {
   vat_mode: VatMode;
   memo: string;
   confirmed_at: string | null;
+  adjustment?: number | string | null;
+  updated_at?: string | null;
 }
 
 interface LineRow {
@@ -86,6 +90,8 @@ interface LineRow {
   quantity: number | string;
   unit_price: number | string;
   amount: number | string;
+  line_kind?: string | null;
+  note?: string | null;
 }
 
 interface InvoiceRow {
@@ -124,6 +130,14 @@ function seoulDate(iso: string | null): string {
 function asInt(value: number | string): number {
   const amount = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(amount) ? Math.round(amount) : 0;
+}
+
+async function selectRows<T>(path: string, extended: string, basic: string): Promise<T[]> {
+  const first = await billingRest(`${path}${extended}`, { headers: { Accept: 'application/json' } });
+  if (first.ok) return first.json() as Promise<T[]>;
+  const second = await billingRest(`${path}${basic}`, { headers: { Accept: 'application/json' } });
+  if (!second.ok) throw new BillingStoreError('정산 자료를 불러오지 못했습니다.', 503);
+  return second.json() as Promise<T[]>;
 }
 
 function missingTable(body: string, status: number): boolean {
@@ -168,8 +182,12 @@ function rowFromParts(
   payments: PaymentRow[],
   today: string,
 ): BillingRow {
-  const amounts = lines.filter((line) => line.job_id === job.id).map((line) => asInt(line.amount));
-  const summary = summarize(amounts, settlement?.vat_mode ?? 'exclusive');
+  const jobLines = lines.filter((line) => line.job_id === job.id && line.line_kind !== 'reference');
+  const summary = settlementMoney(
+    jobLines.map((line) => ({ quantity: Number(line.quantity) || 0, unitPrice: asInt(line.unit_price) })),
+    settlement?.vat_mode ?? 'exclusive',
+    asInt(settlement?.adjustment ?? 0),
+  );
   const confirmed = settlement?.state === 'confirmed';
   const paymentAmounts = payments
     .filter((item) => item.job_id === job.id && !item.cancelled_at)
@@ -208,8 +226,8 @@ export async function listBilling(today: string): Promise<{ storageReady: boolea
   const jobs = (await listFieldJobs()).filter((job) => job.status === 'closed');
   try {
     const [settlements, lines, invoices, payments] = await Promise.all([
-      billingRest('job_settlements?select=job_id,state,vat_mode,memo,confirmed_at', { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<SettlementRow[]>),
-      billingRest('job_settlement_lines?select=id,job_id,sort_order,work_item,spec,unit,quantity,unit_price,amount', { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<LineRow[]>),
+      selectRows<SettlementRow>('job_settlements?select=', 'job_id,state,vat_mode,memo,adjustment,confirmed_at,updated_at', 'job_id,state,vat_mode,memo,confirmed_at,updated_at'),
+      selectRows<LineRow>('job_settlement_lines?select=', 'id,job_id,sort_order,work_item,spec,unit,quantity,unit_price,amount,line_kind,note', 'id,job_id,sort_order,work_item,spec,unit,quantity,unit_price,amount'),
       billingRest('job_invoices?select=job_id,amount,billed_on,due_on,memo', { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<InvoiceRow[]>),
       readPayments('select=id,job_id,paid_on,amount,memo,cancelled_at,cancelled_by,cancel_reason'),
     ]);
@@ -253,8 +271,8 @@ export async function billingDetail(jobId: string, today: string) {
   let photos: FieldPhoto[] = [];
   if (overview.storageReady) {
     const [settlementRows, lineRows, invoiceRows, paymentRows, sheetRows, photoRows] = await Promise.all([
-      billingRest(`job_settlements?job_id=eq.${jobId}&select=job_id,state,vat_mode,memo,confirmed_at`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<SettlementRow[]>),
-      billingRest(`job_settlement_lines?job_id=eq.${jobId}&select=id,job_id,sort_order,work_item,spec,unit,quantity,unit_price,amount&order=sort_order.asc`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<LineRow[]>),
+      selectRows<SettlementRow>(`job_settlements?job_id=eq.${jobId}&select=`, 'job_id,state,vat_mode,memo,adjustment,confirmed_at,updated_at', 'job_id,state,vat_mode,memo,confirmed_at,updated_at'),
+      selectRows<LineRow>(`job_settlement_lines?job_id=eq.${jobId}&order=sort_order.asc&select=`, 'id,job_id,sort_order,work_item,spec,unit,quantity,unit_price,amount,line_kind,note', 'id,job_id,sort_order,work_item,spec,unit,quantity,unit_price,amount'),
       billingRest(`job_invoices?job_id=eq.${jobId}&select=job_id,amount,billed_on,due_on,memo`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<InvoiceRow[]>),
       readPayments(`job_id=eq.${jobId}&select=id,job_id,paid_on,amount,memo,cancelled_at,cancelled_by,cancel_reason&order=paid_on.asc,created_at.asc`),
       billingRest(`job_photo_sheet_items?job_id=eq.${jobId}&select=photo_id,job_id,sort_order,caption&order=sort_order.asc`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<SheetRow[]>),
@@ -269,6 +287,8 @@ export async function billingDetail(jobId: string, today: string) {
       quantity: Number(line.quantity) || 0,
       unitPrice: asInt(line.unit_price),
       amount: asInt(line.amount),
+      kind: line.line_kind === 'reference' || line.line_kind === 'lump' ? line.line_kind : 'billable',
+      note: line.note ?? '',
     }));
     if (invoiceRows[0]) {
       invoice = {
@@ -290,8 +310,7 @@ export async function billingDetail(jobId: string, today: string) {
     sheet = sheetRows.map((item) => ({ photoId: item.photo_id, caption: item.caption, sortOrder: item.sort_order }));
     photos = photoRows;
   }
-  const amounts = lines.map((line) => line.amount);
-  const money = summarize(amounts, settlement?.vat_mode ?? 'exclusive');
+  const money = settlementMoney(lines, settlement?.vat_mode ?? 'exclusive', asInt(settlement?.adjustment ?? 0));
   return {
     storageReady: overview.storageReady,
     job: {
@@ -309,6 +328,7 @@ export async function billingDetail(jobId: string, today: string) {
       vatMode: settlement?.vat_mode ?? 'exclusive',
       memo: settlement?.memo ?? '',
       lines,
+      updatedAt: settlement?.updated_at ?? '',
       ...money,
     },
     invoice,
@@ -337,31 +357,36 @@ export async function saveSettlement(jobId: string, input: {
   state: 'draft' | 'confirmed';
   vatMode: VatMode;
   memo: string;
-  lines: Array<{ workItem?: string; spec?: string; unit?: string; quantity?: unknown; unitPrice?: unknown }>;
+  adjustment?: unknown;
+  expectedUpdatedAt?: string;
+  lines: Array<{ workItem?: string; spec?: string; unit?: string; quantity?: unknown; unitPrice?: unknown; kind?: string; note?: string }>;
   correctionReason?: string;
 }, actorName = '') {
   await closedJob(jobId);
   if (input.vatMode !== 'exclusive' && input.vatMode !== 'inclusive' && input.vatMode !== 'none') {
     throw new BillingStoreError('부가세 적용 방식을 선택하세요.', 400);
   }
-  if (!Array.isArray(input.lines) || input.lines.length > 40) throw new BillingStoreError('정산 항목은 40개까지 입력할 수 있습니다.', 400);
+  if (!Array.isArray(input.lines) || input.lines.length > 80) throw new BillingStoreError('정산 항목은 80개까지 입력할 수 있습니다.', 400);
   if (input.state === 'confirmed' && input.lines.length === 0) throw new BillingStoreError('정산 확정에는 항목이 하나 이상 필요합니다.', 400);
   const memo = cleanText(input.memo, 1000, '정산 메모');
-  const lines = input.lines.map((line, index) => {
+  const adjustment = Number(String(input.adjustment ?? 0).replace(/,/g, ''));
+  if (!Number.isInteger(adjustment) || adjustment < -9_999_999_999 || adjustment > 9_999_999_999) {
+    throw new BillingStoreError('조정금액은 원 단위 정수로 입력하세요.', 400);
+  }
+  const lines = input.lines.map((line) => {
     const quantity = Number(line.quantity);
     if (!Number.isFinite(quantity) || quantity < 0 || quantity > 999999) throw new BillingStoreError('수량을 확인하세요.', 400);
     const unitPrice = won(line.unitPrice, '단가', true);
-    const roundedQty = Math.round(quantity * 1000) / 1000;
-    const amount = lineAmount(roundedQty, unitPrice);
+    const roundedQty = roundQuantity(quantity);
+    const kind = line.kind === 'reference' || line.kind === 'lump' ? line.kind : 'billable';
     return {
-      job_id: jobId,
-      sort_order: index,
-      work_item: cleanText(line.workItem, 80, '시공 항목'),
+      work_item: cleanText(line.workItem, 80, '품목'),
       spec: cleanText(line.spec, 80, '규격'),
       unit: cleanText(line.unit, 20, '단위'),
       quantity: roundedQty,
       unit_price: unitPrice,
-      amount,
+      kind,
+      note: cleanText(line.note, 80, '비고'),
     };
   });
   await commitBilling('save_job_settlement', {
@@ -369,7 +394,11 @@ export async function saveSettlement(jobId: string, input: {
     p_state: input.state,
     p_vat_mode: input.vatMode,
     p_memo: memo,
-    p_lines: lines,
+    p_lines: [
+      ...lines,
+      { kind: 'adjustment', unit_price: adjustment, quantity: 0, work_item: '', spec: '', unit: '', note: '' },
+      ...(input.expectedUpdatedAt ? [{ kind: 'guard', updated_at: input.expectedUpdatedAt }] : []),
+    ],
     p_reason: cleanText(input.correctionReason ?? '', 500, '정산 변경 사유'),
     p_actor_name: actorName.trim().slice(0, 80),
   });

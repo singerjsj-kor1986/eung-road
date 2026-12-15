@@ -819,6 +819,51 @@ export async function listManagedShifts(input: {
   return { shifts, summary, counts };
 }
 
+export async function approvalCounts(today: string) {
+  const response = await dailyRest(
+    'daily_shifts?status=in.(working,pending,review)&select=status,work_date,clock_in_at,clock_out_at,review_reasons,clock_in_location,clock_out_location,clock_in_accuracy_m,clock_out_accuracy_m,clock_in_distance_m,clock_out_distance_m&limit=500',
+    { headers: { Accept: 'application/json' } },
+  );
+  const rows = (await response.json()) as Array<{
+    status: ShiftStatus;
+    work_date: string;
+    clock_in_at: string;
+    clock_out_at: string | null;
+    review_reasons: string;
+    clock_in_location: LocationResult;
+    clock_out_location: LocationResult | null;
+    clock_in_accuracy_m: number | null;
+    clock_out_accuracy_m: number | null;
+    clock_in_distance_m: number | null;
+    clock_out_distance_m: number | null;
+  }>;
+  const now = new Date();
+  let pending = 0;
+  let older = 0;
+  let review = 0;
+  rows.forEach((row) => {
+    const distance = [cleanDistance(row.clock_in_distance_m), cleanDistance(row.clock_out_distance_m)]
+      .filter((value): value is number => value != null);
+    const attention = attentionLabels({
+      stored: row.review_reasons ?? '',
+      status: row.status,
+      workDate: row.work_date,
+      clockInAt: row.clock_in_at,
+      clockOutAt: row.clock_out_at,
+      now,
+      clockInLocation: row.clock_in_location,
+      clockOutLocation: row.clock_out_location,
+      clockInAccuracy: row.clock_in_accuracy_m,
+      clockOutAccuracy: row.clock_out_accuracy_m,
+      distanceM: distance.length ? Math.max(...distance) : null,
+    });
+    if (row.status === 'pending' && row.work_date === today) pending += 1;
+    if (row.status === 'pending' && row.work_date < today) older += 1;
+    if (row.status === 'review' || attention.length > 0) review += 1;
+  });
+  return { pending, older, review, total: pending + older + review };
+}
+
 export async function shiftEvents(shiftId: string): Promise<ShiftEventView[]> {
   assertUuid(shiftId, '근무');
   const response = await dailyRest(

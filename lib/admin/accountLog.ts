@@ -13,6 +13,8 @@ export type AccountEventAction =
   | 'staff_password_reset'
   | 'staff_disabled'
   | 'staff_enabled'
+  | 'staff_deleted'
+  | 'staff_restored'
   | 'staff_password_changed';
 
 export interface AccountEvent {

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { AdminRole } from '@/lib/admin/actor';
 import BrandMark from '@/components/admin/BrandMark';
+import { loadApprovalCounts, subscribeApprovalCounts } from '@/components/admin/approvalCounts';
 
 const FIELD_NAV = [
   { href: '/admin', label: '일정', short: '일정', icon: 'cal' },
@@ -42,6 +43,7 @@ export default function AdminShell({
   const router = useRouter();
   const [displayName, setDisplayName] = useState(name);
   const [collapsed, setCollapsed] = useState(false);
+  const [approvalCount, setApprovalCount] = useState(0);
   const desktopNav = role === 'employee' || role === 'daily' ? FIELD_NAV : MANAGER_NAV;
   const mobileNav = role === 'employee' || role === 'daily' ? FIELD_NAV : MOBILE_MANAGER_NAV;
 
@@ -64,7 +66,9 @@ export default function AdminShell({
       if (data.name) setDisplayName(data.name);
       if (data.role && data.role !== role) router.refresh();
     };
-    const timer = window.setInterval(check, 20000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void check();
+    }, 60000);
     window.addEventListener('focus', check);
     return () => {
       stopped = true;
@@ -72,6 +76,29 @@ export default function AdminShell({
       window.removeEventListener('focus', check);
     };
   }, [router, role]);
+
+  useEffect(() => {
+    if (role !== 'owner' && role !== 'bookkeeper') return;
+    const unsubscribe = subscribeApprovalCounts((counts) => setApprovalCount(counts.total));
+    const load = () => {
+      if (document.visibilityState === 'hidden') return;
+      void loadApprovalCounts(false);
+    };
+    void loadApprovalCounts(true);
+    const timer = window.setInterval(load, 120000);
+    window.addEventListener('focus', load);
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', load);
+    };
+  }, [role]);
+
+  useEffect(() => {
+    if (role !== 'owner' && role !== 'bookkeeper') return;
+    if (pathname !== '/admin/personnel' && pathname !== '/admin/daily') return;
+    void loadApprovalCounts(true);
+  }, [role, pathname]);
 
   const logout = async () => {
     await fetch('/api/admin/logout', { method: 'POST' });
@@ -105,6 +132,7 @@ export default function AdminShell({
                 className={`flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-bold ${active ? 'bg-[#F0FDF4] text-[#15803D]' : 'text-[#475569] hover:bg-[#F8FAFC]'} ${collapsed ? 'justify-center px-1 text-center text-[11px]' : ''}`}
               >
                 {collapsed ? item.label.slice(0, 2) : item.label}
+                {item.href === '/admin/personnel' && approvalCount > 0 ? <span className="ml-1 rounded-full bg-[#B91C1C] px-1.5 text-[11px] text-white">{approvalCount}</span> : null}
               </Link>
             );
           })}
@@ -147,6 +175,7 @@ export default function AdminShell({
                 >
                   <NavIcon name={item.icon} />
                   {item.short}
+                  {item.href === '/admin/personnel' && approvalCount > 0 ? <span className="rounded-full bg-[#B91C1C] px-1 text-[10px] text-white">{approvalCount}</span> : null}
                 </Link>
               );
             })}

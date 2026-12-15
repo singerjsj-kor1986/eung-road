@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import {
+  approvalCounts,
   approveShift,
   bulkApproveNormal,
   DailyStoreError,
@@ -9,7 +10,7 @@ import {
   shiftEvents,
   shiftsToCsv,
 } from '@/lib/admin/dailyStore';
-import { koreaMonthKey } from '@/lib/admin/dailyRules';
+import { koreaDateKey, koreaMonthKey } from '@/lib/admin/dailyRules';
 import { adminError, requireManager } from '@/lib/admin/http';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,9 @@ export async function GET(request: Request) {
   const name = url.searchParams.get('name') ?? '';
   const status = url.searchParams.get('status') ?? 'all';
   try {
+    if (url.searchParams.get('counts') === '1') {
+      return NextResponse.json({ ok: true, ...(await approvalCounts(koreaDateKey(new Date()))) });
+    }
     if (url.searchParams.get('events')) {
       const events = await shiftEvents(url.searchParams.get('events') ?? '');
       return NextResponse.json({ ok: true, events });

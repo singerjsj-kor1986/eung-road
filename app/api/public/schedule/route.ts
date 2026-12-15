@@ -44,7 +44,9 @@ export async function GET() {
       })
     )].sort();
 
-    return NextResponse.json({ connected: true, items, privateDates });
+    return NextResponse.json({ connected: true, items, privateDates }, {
+      headers: { 'Cache-Control': 'public, max-age=20, stale-while-revalidate=40' },
+    });
   } catch {
     return NextResponse.json(
       { connected: false, items: [], privateDates: [], error: '일정 정보를 불러오지 못했습니다.' },

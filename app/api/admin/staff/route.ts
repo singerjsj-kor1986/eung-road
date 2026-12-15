@@ -9,7 +9,8 @@ export async function GET(request: Request) {
   const auth = await requireManager(request);
   if (auth.error) return auth.error;
   try {
-    const staff = await listStaffAccounts();
+    const deleted = new URL(request.url).searchParams.get('deleted') === '1' && auth.actor?.role === 'owner';
+    const staff = await listStaffAccounts(deleted);
     return NextResponse.json({ ok: true, staff });
   } catch (error) {
     if (error instanceof StaffStoreError) return adminError(error.message, error.status);
