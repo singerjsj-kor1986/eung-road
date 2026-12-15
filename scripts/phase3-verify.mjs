@@ -250,6 +250,58 @@ record('legacy-delete-blocked', deleteCall.error.includes('settlement_legacy') &
   error: deleteCall.error,
 });
 
+const twinLines = (deleteDetail.body?.settlement?.lines ?? []).map((item) => line(item.kind, item.workItem, item.quantity, item.unitPrice, item.note));
+const twinSave = await save('confirmed', [
+  ...twinLines,
+  line('billable', '동일행', 3, 5000, '비고가'),
+  line('reference', '동일행', 3, 5000, '비고나'),
+], -6440, '동일 내용 다른 비고', deleteDetail.body?.settlement?.updatedAt ?? '');
+const twinDetail = await detail();
+const twins = (twinDetail.body?.settlement?.lines ?? []).filter((item) => item.workItem === '동일행');
+record('identical-rows-kept-apart', twinSave.status === 200 && twins.length === 2 && twins[0]?.kind === 'billable' && twins[0]?.note === '비고가' && twins[1]?.kind === 'reference' && twins[1]?.note === '비고나', {
+  status: twinSave.status,
+  error: twinSave.body?.error ?? '',
+  twins: twins.map((item) => `${item.kind}:${item.note}`),
+});
+const twinSignature = signature(twinDetail.body);
+const swapped = (twinDetail.body?.settlement?.lines ?? []).map((item) => ({
+  work_item: item.workItem,
+  spec: '',
+  unit: item.unit,
+  quantity: item.quantity,
+  unit_price: item.unitPrice,
+}));
+const firstTwin = swapped.findIndex((item) => item.work_item === '동일행');
+const secondTwin = swapped.findIndex((item, index) => item.work_item === '동일행' && index !== firstTwin);
+if (firstTwin >= 0 && secondTwin >= 0) {
+  const moved = swapped[firstTwin];
+  swapped[firstTwin] = swapped[secondTwin];
+  swapped[secondTwin] = moved;
+}
+const swapCall = await legacy(swapped, '동일행 순서');
+const swapDetail = await detail();
+record('identical-rows-legacy-blocked', swapCall.error.includes('settlement_legacy') && signature(swapDetail.body) === twinSignature, {
+  status: swapCall.status,
+  error: swapCall.error,
+});
+const editedLines = (swapDetail.body?.settlement?.lines ?? []).map((item) => line(item.kind, item.workItem, item.quantity, item.unitPrice, item.workItem === '동일행' && item.note === '비고가' ? '비고다' : item.note));
+const paymentsBefore = (swapDetail.body?.payments ?? []).length;
+const invoiceBefore = swapDetail.body?.invoice?.amount ?? null;
+const editedTwin = await save('confirmed', editedLines, -6440, '동일행 비고 수정', swapDetail.body?.settlement?.updatedAt ?? '');
+const editedDetail = await detail();
+const editedTwins = (editedDetail.body?.settlement?.lines ?? []).filter((item) => item.workItem === '동일행');
+const historyResponse = await fetch(`${testEnv.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/job_lifecycle_events?job_id=eq.${jobId}&select=action,reason&order=created_at.asc`, {
+  headers: { apikey: testEnv.SUPABASE_SECRET_KEY, Authorization: `Bearer ${testEnv.SUPABASE_SECRET_KEY}`, Accept: 'application/json' },
+});
+const history = historyResponse.ok ? await historyResponse.json() : [];
+record('new-screen-edit-keeps-billing', editedTwin.status === 200 && editedTwins[0]?.note === '비고다' && editedTwins[1]?.note === '비고나' && editedTwins[1]?.kind === 'reference' && (editedDetail.body?.payments ?? []).length === paymentsBefore && editedDetail.body?.invoice?.amount === invoiceBefore && history.some((item) => item.reason === '비고 수정') && history.some((item) => item.reason === '동일행 비고 수정'), {
+  status: editedTwin.status,
+  error: editedTwin.body?.error ?? '',
+  notes: editedTwins.map((item) => `${item.kind}:${item.note}`),
+  payments: (editedDetail.body?.payments ?? []).length,
+  invoice: editedDetail.body?.invoice?.amount ?? null,
+});
+
 const suffix = Math.random().toString(36).slice(2, 8);
 const accountId = `p3${suffix}`.slice(0, 12);
 const password = `Verify${suffix}9`;

@@ -45,6 +45,14 @@ export default function PersonnelDesk() {
     loadApprovalCounts(false).then((data) => {
       if (active && data) setCounts(data);
     }).catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (section === 'home') return;
+    let active = true;
     fetch('/api/admin/personnel').then((response) => response.json()).then((data) => {
       if (!active) return;
       if (data.error) setMessage(data.error);
@@ -55,7 +63,7 @@ export default function PersonnelDesk() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [section]);
 
   const employment = async (person: Person, active: boolean) => {
     const reason = window.prompt(active ? '재입사 사유' : '퇴사 사유');
