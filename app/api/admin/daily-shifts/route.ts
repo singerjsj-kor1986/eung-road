@@ -62,6 +62,7 @@ export async function POST(request: Request) {
     clockInAt?: string;
     clockOutAt?: string;
     jobId?: string | null;
+    jobIds?: string[];
     updatedAt?: string;
   } | null;
   if (!body?.action) return adminError('처리할 작업을 선택하세요.', 400);
@@ -77,6 +78,7 @@ export async function POST(request: Request) {
         clockInAt: body.clockInAt,
         clockOutAt: body.clockOutAt,
         jobId: body.jobId,
+        jobIds: Array.isArray(body.jobIds) ? body.jobIds.map((value) => String(value)) : undefined,
         expectedUpdatedAt: body.updatedAt,
       });
     } else return adminError('처리할 작업을 선택하세요.', 400);

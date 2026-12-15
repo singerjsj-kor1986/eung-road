@@ -40,7 +40,7 @@ export async function POST(request: Request, context: RouteContext) {
       return NextResponse.json({ ok: true, staff });
     }
     if (body.action === 'disable' || body.action === 'enable') {
-      const staff = await setStaffActive(id, body.action === 'enable');
+      const staff = await setStaffActive(id, body.action === 'enable', auth.actor.name);
       await recordAccountEvent({
         actorRole: 'owner',
         actorAccountId,

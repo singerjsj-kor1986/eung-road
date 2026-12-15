@@ -13,6 +13,7 @@ import {
   VatMode,
   WorkflowStatus,
 } from './billingMath';
+import { commitBillingChange, JobLifecycleError } from './jobLifecycle';
 import { FieldJob, FieldPhoto } from './types';
 
 export const BILLING_SQL_HINT = '공사대금 저장소가 없습니다. Supabase SQL Editor에서 supabase/billing.sql 을 실행하세요. 기존 현장, 직원, 사진, 시공 실적은 삭제되지 않습니다.';
@@ -38,6 +39,7 @@ export interface BillingRow {
   overpaid: number;
   overdue: boolean;
   settlementTotal: number;
+  dueOn: string;
 }
 
 export interface SettlementLine {
@@ -55,6 +57,9 @@ export interface PaymentRecord {
   paidOn: string;
   amount: number;
   memo: string;
+  cancelledAt: string | null;
+  cancelledBy: string;
+  cancelReason: string;
 }
 
 export interface SheetItem {
@@ -97,6 +102,9 @@ interface PaymentRow {
   paid_on: string;
   amount: number | string;
   memo: string;
+  cancelled_at?: string | null;
+  cancelled_by?: string | null;
+  cancel_reason?: string | null;
 }
 
 interface SheetRow {
@@ -163,11 +171,19 @@ function rowFromParts(
   const amounts = lines.filter((line) => line.job_id === job.id).map((line) => asInt(line.amount));
   const summary = summarize(amounts, settlement?.vat_mode ?? 'exclusive');
   const confirmed = settlement?.state === 'confirmed';
-  const paymentAmounts = payments.filter((item) => item.job_id === job.id).map((item) => asInt(item.amount));
+  const paymentAmounts = payments
+    .filter((item) => item.job_id === job.id && !item.cancelled_at)
+    .map((item) => asInt(item.amount));
   const hasInvoice = Boolean(invoice);
   const invoiceAmount = invoice ? asInt(invoice.amount) : 0;
   const paid = paidTotal(paymentAmounts);
-  const status = deriveWorkflow({ confirmed, hasInvoice, invoiceAmount, payments: paymentAmounts });
+  const status = deriveWorkflow({
+    confirmed,
+    hasInvoice,
+    invoiceAmount,
+    payments: paymentAmounts,
+    settlementTotal: confirmed ? summary.total : 0,
+  });
   const completedOn = seoulDate(job.completedAt);
   return {
     jobId: job.id,
@@ -184,6 +200,7 @@ function rowFromParts(
     overpaid: overpaidAmount(hasInvoice, invoiceAmount, paid, paymentAmounts.length),
     overdue: Boolean(invoice?.due_on) && isOverdue(invoice?.due_on ?? '', today, status),
     settlementTotal: confirmed ? summary.total : 0,
+    dueOn: invoice?.due_on ?? '',
   };
 }
 
@@ -194,7 +211,7 @@ export async function listBilling(today: string): Promise<{ storageReady: boolea
       billingRest('job_settlements?select=job_id,state,vat_mode,memo,confirmed_at', { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<SettlementRow[]>),
       billingRest('job_settlement_lines?select=id,job_id,sort_order,work_item,spec,unit,quantity,unit_price,amount', { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<LineRow[]>),
       billingRest('job_invoices?select=job_id,amount,billed_on,due_on,memo', { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<InvoiceRow[]>),
-      billingRest('job_payments?select=id,job_id,paid_on,amount,memo', { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<PaymentRow[]>),
+      readPayments('select=id,job_id,paid_on,amount,memo,cancelled_at,cancelled_by,cancel_reason'),
     ]);
     const settlementByJob = new Map(settlements.map((row) => [row.job_id, row]));
     const invoiceByJob = new Map(invoices.map((row) => [row.job_id, row]));
@@ -239,7 +256,7 @@ export async function billingDetail(jobId: string, today: string) {
       billingRest(`job_settlements?job_id=eq.${jobId}&select=job_id,state,vat_mode,memo,confirmed_at`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<SettlementRow[]>),
       billingRest(`job_settlement_lines?job_id=eq.${jobId}&select=id,job_id,sort_order,work_item,spec,unit,quantity,unit_price,amount&order=sort_order.asc`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<LineRow[]>),
       billingRest(`job_invoices?job_id=eq.${jobId}&select=job_id,amount,billed_on,due_on,memo`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<InvoiceRow[]>),
-      billingRest(`job_payments?job_id=eq.${jobId}&select=id,job_id,paid_on,amount,memo&order=paid_on.asc,created_at.asc`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<PaymentRow[]>),
+      readPayments(`job_id=eq.${jobId}&select=id,job_id,paid_on,amount,memo,cancelled_at,cancelled_by,cancel_reason&order=paid_on.asc,created_at.asc`),
       billingRest(`job_photo_sheet_items?job_id=eq.${jobId}&select=photo_id,job_id,sort_order,caption&order=sort_order.asc`, { headers: { Accept: 'application/json' } }).then((response) => response.json() as Promise<SheetRow[]>),
       listFieldPhotos(jobId),
     ]);
@@ -261,7 +278,15 @@ export async function billingDetail(jobId: string, today: string) {
         memo: invoiceRows[0].memo,
       };
     }
-    payments = paymentRows.map((item) => ({ id: item.id, paidOn: item.paid_on, amount: asInt(item.amount), memo: item.memo }));
+    payments = paymentRows.map((item) => ({
+      id: item.id,
+      paidOn: item.paid_on,
+      amount: asInt(item.amount),
+      memo: item.memo,
+      cancelledAt: item.cancelled_at ?? null,
+      cancelledBy: item.cancelled_by ?? '',
+      cancelReason: item.cancel_reason ?? '',
+    }));
     sheet = sheetRows.map((item) => ({ photoId: item.photo_id, caption: item.caption, sortOrder: item.sort_order }));
     photos = photoRows;
   }
@@ -299,12 +324,22 @@ export async function billingDetail(jobId: string, today: string) {
   };
 }
 
+async function commitBilling(name: string, args: Record<string, unknown>) {
+  try {
+    await commitBillingChange(name, args);
+  } catch (error) {
+    if (error instanceof JobLifecycleError) throw new BillingStoreError(error.message, error.status);
+    throw error;
+  }
+}
+
 export async function saveSettlement(jobId: string, input: {
   state: 'draft' | 'confirmed';
   vatMode: VatMode;
   memo: string;
   lines: Array<{ workItem?: string; spec?: string; unit?: string; quantity?: unknown; unitPrice?: unknown }>;
-}) {
+  correctionReason?: string;
+}, actorName = '') {
   await closedJob(jobId);
   if (input.vatMode !== 'exclusive' && input.vatMode !== 'inclusive' && input.vatMode !== 'none') {
     throw new BillingStoreError('부가세 적용 방식을 선택하세요.', 400);
@@ -329,69 +364,101 @@ export async function saveSettlement(jobId: string, input: {
       amount,
     };
   });
-  await billingRest('job_settlements?on_conflict=job_id', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({
-      job_id: jobId,
-      state: input.state,
-      vat_mode: input.vatMode,
-      memo,
-      confirmed_at: input.state === 'confirmed' ? new Date().toISOString() : null,
-      updated_at: new Date().toISOString(),
-    }),
+  await commitBilling('save_job_settlement', {
+    p_job_id: jobId,
+    p_state: input.state,
+    p_vat_mode: input.vatMode,
+    p_memo: memo,
+    p_lines: lines,
+    p_reason: cleanText(input.correctionReason ?? '', 500, '정산 변경 사유'),
+    p_actor_name: actorName.trim().slice(0, 80),
   });
-  await billingRest(`job_settlement_lines?job_id=eq.${jobId}`, { method: 'DELETE' });
-  if (lines.length > 0) {
-    await billingRest('job_settlement_lines', {
-      method: 'POST',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify(lines),
-    });
-  }
 }
 
-export async function saveInvoice(jobId: string, input: { amount?: unknown; billedOn?: string; dueOn?: string; memo?: string }) {
+export async function saveInvoice(jobId: string, input: { amount?: unknown; billedOn?: string; dueOn?: string; memo?: string; correctionReason?: string }, actorName = '') {
   await closedJob(jobId);
   const billedOn = String(input.billedOn ?? '');
   const dueOn = String(input.dueOn ?? '');
   if (!isDateKey(billedOn)) throw new BillingStoreError('청구일을 선택하세요.', 400);
   if (dueOn && !isDateKey(dueOn)) throw new BillingStoreError('입금 예정일을 확인하세요.', 400);
   if (dueOn && dueOn < billedOn) throw new BillingStoreError('입금 예정일은 청구일보다 이전일 수 없습니다.', 400);
-  await billingRest('job_invoices?on_conflict=job_id', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify({
-      job_id: jobId,
-      amount: won(input.amount, '청구금액', true),
-      billed_on: billedOn,
-      due_on: dueOn || null,
-      memo: cleanText(input.memo, 1000, '청구 메모'),
-      updated_at: new Date().toISOString(),
-    }),
+  await commitBilling('save_job_invoice', {
+    p_job_id: jobId,
+    p_amount: won(input.amount, '청구금액', true),
+    p_billed_on: billedOn,
+    p_due_on: dueOn || null,
+    p_memo: cleanText(input.memo, 1000, '청구 메모'),
+    p_reason: cleanText(input.correctionReason ?? '', 500, '청구 변경 사유'),
+    p_actor_name: actorName.trim().slice(0, 80),
   });
 }
+
+const recentPayments = new Map<string, Promise<void>>();
 
 export async function addPayment(jobId: string, input: { paidOn?: string; amount?: unknown; memo?: string }) {
   await closedJob(jobId);
   const paidOn = String(input.paidOn ?? '');
   if (!isDateKey(paidOn)) throw new BillingStoreError('실제 입금일을 선택하세요.', 400);
-  await billingRest('job_payments', {
-    method: 'POST',
-    headers: { Prefer: 'return=minimal' },
-    body: JSON.stringify({
-      job_id: jobId,
-      paid_on: paidOn,
-      amount: won(input.amount, '입금액', false),
-      memo: cleanText(input.memo, 500, '입금 메모'),
-    }),
+  const amount = won(input.amount, '입금액', false);
+  const memo = cleanText(input.memo, 500, '입금 메모');
+  const key = `${jobId}|${paidOn}|${amount}|${memo}`;
+  const previous = recentPayments.get(key) ?? Promise.resolve();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  recentPayments.set(key, previous.catch(() => undefined).then(() => gate));
+  await previous.catch(() => undefined);
+  try {
+    const since = new Date(Date.now() - 30_000).toISOString();
+    const rows = await readPayments(`job_id=eq.${jobId}&paid_on=eq.${paidOn}&amount=eq.${amount}&cancelled_at=is.null&created_at=gte.${encodeURIComponent(since)}&select=memo,created_at`);
+    if (rows.some((row) => row.memo === memo)) return;
+    await commitBilling('add_job_payment', {
+      p_job_id: jobId,
+      p_paid_on: paidOn,
+      p_amount: amount,
+      p_memo: memo,
+    });
+  } finally {
+    release();
+    if (recentPayments.get(key) === gate) recentPayments.delete(key);
+  }
+}
+
+export async function removePayment(jobId: string, paymentId: string, input: { reason: string; actorName: string }) {
+  await closedJob(jobId);
+  if (!/^[0-9a-f-]{36}$/i.test(paymentId)) throw new BillingStoreError('입금 기록을 찾지 못했습니다.', 404);
+  const reason = input.reason.trim();
+  if (reason.length < 2 || reason.length > 500) throw new BillingStoreError('입금취소 사유를 2자 이상 입력하세요.', 400);
+  await commitBilling('remove_job_payment', {
+    p_job_id: jobId,
+    p_payment_id: paymentId,
+    p_reason: reason,
+    p_actor_name: input.actorName.trim().slice(0, 80),
   });
 }
 
-export async function removePayment(jobId: string, paymentId: string) {
-  await closedJob(jobId);
-  if (!/^[0-9a-f-]{36}$/i.test(paymentId)) throw new BillingStoreError('입금 기록을 찾지 못했습니다.', 404);
-  await billingRest(`job_payments?id=eq.${paymentId}&job_id=eq.${jobId}`, { method: 'DELETE' });
+async function readPayments(query: string): Promise<PaymentRow[]> {
+  const base = process.env.SUPABASE_URL?.replace(/\/$/, '');
+  const key = getSupabaseServerKey();
+  if (!base || !key) throw new BillingStoreError(BILLING_SQL_HINT, 503);
+  const load = async (path: string) => {
+    const response = await fetch(`${base}/rest/v1/job_payments?${path}`, {
+      cache: 'no-store',
+      headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' },
+    });
+    return { ok: response.ok, status: response.status, body: await response.text() };
+  };
+  let result = await load(query);
+  if (!result.ok && (result.body.includes('42703') || result.body.includes('cancelled_at'))) {
+    result = await load(query.replace(',cancelled_at,cancelled_by,cancel_reason', ''));
+  }
+  if (!result.ok) {
+    if (missingTable(result.body, result.status)) throw new BillingStoreError(BILLING_SQL_HINT, 503);
+    throw new BillingStoreError('공사대금을 저장하지 못했습니다.', 500);
+  }
+  const rows = JSON.parse(result.body) as unknown;
+  return Array.isArray(rows) ? rows as PaymentRow[] : [];
 }
 
 async function billingRows(path: string): Promise<unknown[] | null> {
@@ -446,12 +513,5 @@ export async function savePhotoSheet(jobId: string, items: Array<{ photoId?: str
       caption: cleanText(item.caption, 200, '사진 설명'),
     };
   });
-  await billingRest(`job_photo_sheet_items?job_id=eq.${jobId}`, { method: 'DELETE' });
-  if (rows.length > 0) {
-    await billingRest('job_photo_sheet_items', {
-      method: 'POST',
-      headers: { Prefer: 'return=minimal' },
-      body: JSON.stringify(rows),
-    });
-  }
+  await commitBilling('save_job_photo_sheet', { p_job_id: jobId, p_items: rows });
 }

@@ -39,6 +39,14 @@ body {
 .field-admin [class*="text-white"] {
   color: #172B42;
 }
+.field-admin [class*="bg-[#15803D]"] {
+  color: #ffffff;
+}
+.field-admin button:not(:disabled):active,
+.field-admin a:active {
+  transform: translateY(1px);
+  filter: brightness(0.94);
+}
 .field-admin [class*="text-white/"] {
   color: #475569;
 }
@@ -74,8 +82,56 @@ body {
 .field-admin-main {
   padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
 }
+@media (min-width: 1024px) {
+  .field-admin-main {
+    padding-bottom: 1.5rem;
+  }
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.admin-table th,
+.admin-table td {
+  border-bottom: 1px solid #E2E8F0;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.admin-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #ffffff;
+  color: #475569;
+  font-weight: 800;
+}
+.admin-scroll {
+  max-height: calc(100vh - 220px);
+  overflow: auto;
+}
 .field-admin-nav {
+  min-height: calc(64px + env(safe-area-inset-bottom, 0px));
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.field-admin-main[data-layout="field"] {
+  font-size: 16px;
+}
+.field-admin-main[data-layout="desk"] .admin-table {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1023px) {
+  .field-admin-main[data-layout="field"] .field-action {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (min-width: 1024px) {
+  .field-admin-main[data-layout="desk"] .admin-scroll {
+    max-height: calc(100vh - 160px);
+  }
 }
 .daily-worker-form {
   margin-bottom: calc(2.75rem + env(safe-area-inset-bottom, 0px));

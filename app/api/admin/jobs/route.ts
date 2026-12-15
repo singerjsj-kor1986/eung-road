@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminError, requireAdmin } from '@/lib/admin/http';
 import { parseFieldJobInput } from '@/lib/admin/projection';
-import { createFieldJob, isFieldDatabaseConfigured, listFieldJobs, supportsWorkOrder } from '@/lib/admin/repository';
+import { createFieldJob, isFieldDatabaseConfigured, listDeletedFieldJobs, listFieldJobs, supportsWorkOrder } from '@/lib/admin/repository';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,6 +10,12 @@ export async function GET(request: Request) {
   if ('error' in auth && auth.error) return auth.error;
 
   try {
+    const deleted = new URL(request.url).searchParams.get('deleted') === '1';
+    if (deleted) {
+      if (auth.actor.role !== 'owner') return adminError('삭제된 현장은 대표만 조회할 수 있습니다.', 403);
+      const jobs = await listDeletedFieldJobs();
+      return NextResponse.json({ ok: true, jobs });
+    }
     const jobs = await listFieldJobs();
     return NextResponse.json({
       ok: true,

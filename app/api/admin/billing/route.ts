@@ -11,14 +11,14 @@ import {
   savePhotoSheet,
   saveSettlement,
 } from '@/lib/admin/billing';
-import { VatMode, WorkflowStatus } from '@/lib/admin/billingMath';
+import { uncollectedAmount, VatMode, WorkflowStatus } from '@/lib/admin/billingMath';
 import { withinOneYear } from '@/lib/admin/jobPeriod';
 import { getKoreaTodayKey } from '@/lib/schedule/utils';
 
 export const dynamic = 'force-dynamic';
 
 const STATUSES = new Set<WorkflowStatus>(['settlement_pending', 'invoice_pending', 'payment_pending', 'partial', 'collected']);
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 20;
 
 function failure(error: unknown, fallback: string) {
   if (error instanceof BillingStoreError) return adminError(error.message, error.status);
@@ -27,13 +27,15 @@ function failure(error: unknown, fallback: string) {
 
 function totals(rows: BillingRow[]) {
   return rows.reduce((sum, row) => ({
+    settlement: sum.settlement + row.settlementTotal,
     invoice: sum.invoice + row.invoiceAmount,
     paid: sum.paid + row.paid,
     outstanding: sum.outstanding + row.outstanding,
     unbilled: sum.unbilled + row.unbilled,
     billedOutstanding: sum.billedOutstanding + row.billedOutstanding,
     overpaid: sum.overpaid + row.overpaid,
-  }), { invoice: 0, paid: 0, outstanding: 0, unbilled: 0, billedOutstanding: 0, overpaid: 0 });
+    uncollected: sum.uncollected + uncollectedAmount(row.status, row.unbilled, row.billedOutstanding),
+  }), { settlement: 0, invoice: 0, paid: 0, outstanding: 0, unbilled: 0, billedOutstanding: 0, overpaid: 0, uncollected: 0 });
 }
 
 export async function GET(request: Request) {
@@ -53,14 +55,15 @@ export async function GET(request: Request) {
       return adminError('완료일 조회는 시작일부터 최대 1년이며, 종료일은 시작일보다 이전일 수 없습니다.', 400);
     }
     const status = url.searchParams.get('status') ?? '';
-    if (status && !STATUSES.has(status as WorkflowStatus)) return adminError('경리 업무 상태를 확인하세요.', 400);
+    if (status && status !== 'open' && status !== 'all' && !STATUSES.has(status as WorkflowStatus)) return adminError('경리 업무 상태를 확인하세요.', 400);
     const query = (url.searchParams.get('q') ?? '').trim().toLowerCase();
     const late = url.searchParams.get('late') === '1';
     const page = Math.max(1, Number(url.searchParams.get('page') ?? '1') || 1);
     const listed = await listBilling(today);
     const filtered = listed.jobs.filter((job) => {
       if (from && to && (!job.completedOn || job.completedOn < from || job.completedOn > to)) return false;
-      if (status && job.status !== status) return false;
+      if (status === 'open' && job.status === 'collected') return false;
+      if (status && status !== 'open' && status !== 'all' && job.status !== status) return false;
       if (late && !job.overdue) return false;
       if (!query) return true;
       return [job.siteName, job.clientName, job.region].join(' ').toLowerCase().includes(query);
@@ -99,6 +102,8 @@ export async function POST(request: Request) {
       dueOn?: string;
       paidOn?: string;
       paymentId?: string;
+      correctionReason?: string;
+      reason?: string;
       items?: Array<{ photoId?: string; caption?: string }>;
     };
     const jobId = String(body.jobId ?? '');
@@ -108,13 +113,17 @@ export async function POST(request: Request) {
         vatMode: body.vatMode ?? 'exclusive',
         memo: body.memo ?? '',
         lines: Array.isArray(body.lines) ? body.lines : [],
-      });
+        correctionReason: String(body.correctionReason ?? ''),
+      }, auth.actor?.name ?? '');
     } else if (body.action === 'invoice') {
-      await saveInvoice(jobId, body);
+      await saveInvoice(jobId, { ...body, correctionReason: String(body.correctionReason ?? '') }, auth.actor?.name ?? '');
     } else if (body.action === 'payment') {
       await addPayment(jobId, body);
     } else if (body.action === 'delete-payment') {
-      await removePayment(jobId, String(body.paymentId ?? ''));
+      await removePayment(jobId, String(body.paymentId ?? ''), {
+        reason: String(body.reason ?? ''),
+        actorName: auth.actor?.name ?? '',
+      });
     } else if (body.action === 'sheet') {
       await savePhotoSheet(jobId, Array.isArray(body.items) ? body.items : []);
     } else {

@@ -1,5 +1,5 @@
 import { detectImage, PHOTO_BYTE_LIMIT, readCapturedDate } from './imageFile';
-import { getSupabaseServerKey } from './repository';
+import { assertJobMutable, getSupabaseServerKey } from './repository';
 import { FieldPhoto, PhotoPhase } from './types';
 
 const BUCKET = 'field-photos';
@@ -293,9 +293,14 @@ function photoMeta(input: { phase: string; memo: string; capturedAt: string; byt
 
 async function assertJob(jobId: string) {
   assertUuid(jobId, '현장');
-  const job = await rest(`field_jobs?id=eq.${jobId}&select=id`, { headers: { Accept: 'application/json' } });
-  const jobs = (await job.json()) as { id: string }[];
-  if (!jobs[0]) throw new Error('사진을 연결할 현장을 찾지 못했습니다.');
+  try {
+    await assertJobMutable(jobId);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message.includes('삭제된 현장')) throw new Error('삭제된 현장에는 사진을 올리거나 바꿀 수 없습니다.');
+    if (message.includes('찾지 못했습니다')) throw new Error('사진을 연결할 현장을 찾지 못했습니다.');
+    throw error;
+  }
 }
 
 function headerImage(header: string) {
@@ -475,15 +480,14 @@ export async function updateFieldPhoto(id: string, input: { phase: string; memo:
 
 export async function deleteFieldPhoto(id: string): Promise<void> {
   const row = await readPhotoRow(id);
-  await removeObjects([row.storage_path, previewOf(row)].filter((path): path is string => Boolean(path)));
+  await assertJob(row.job_id);
   await rest(`field_photos?id=eq.${id}`, { method: 'DELETE' });
+  await removeObjects([row.storage_path, previewOf(row)].filter((path): path is string => Boolean(path)));
 }
 
-export async function deletePhotosForJob(jobId: string): Promise<void> {
-  assertUuid(jobId, '현장');
-  const rows = await selectPhotos(`job_id=eq.${jobId}`);
-  const paths = rows.flatMap((row) => [row.storage_path, previewOf(row)].filter((path): path is string => Boolean(path)));
-  await removeObjects(paths);
+/** 현장 단위 Storage 삭제는 사용하지 않습니다. 논리 삭제와 사진 한 장 삭제만 남깁니다. */
+export async function deletePhotosForJob(_jobId: string): Promise<void> {
+  throw new Error('현장 삭제로는 사진 파일을 지우지 않습니다.');
 }
 
 /** 원본과 미리보기를 함수 응답에 담지 않고, 짧은 비공개 주소로 연결합니다. */

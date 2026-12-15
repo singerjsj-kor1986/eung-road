@@ -19,11 +19,12 @@ export default async function BillingPage({
       from={params.from ?? ''}
       to={params.to ?? ''}
       query={params.q ?? ''}
-      status={params.status ?? ''}
+      status={params.status ?? 'open'}
       late={params.late === '1'}
       page={Number.isInteger(page) && page > 0 ? page : 1}
       view={params.view ?? ''}
       jobId={params.job ?? ''}
+      canDelete={auth.actor.role === 'owner'}
     />
   );
 }

@@ -3,7 +3,14 @@ import { cookies } from 'next/headers';
 import { AdminRole } from './actor';
 
 const COOKIE_NAME = 'eung_admin_session';
-const MAX_AGE_SECONDS = 60 * 60 * 12;
+const DEFAULT_MAX_AGE_SECONDS = 60 * 60 * 12;
+const REMEMBER_MANAGER_SECONDS = 60 * 60 * 24 * 7;
+const REMEMBER_FIELD_SECONDS = 60 * 60 * 24 * 30;
+
+export function sessionLifetime(role: AdminRole, remember: boolean): number {
+  if (!remember) return DEFAULT_MAX_AGE_SECONDS;
+  return role === 'owner' || role === 'bookkeeper' ? REMEMBER_MANAGER_SECONDS : REMEMBER_FIELD_SECONDS;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface AdminSession {
@@ -123,27 +130,28 @@ export async function getAdminSession(): Promise<AdminSession | null> {
   return readSessionToken(jar.get(COOKIE_NAME)?.value);
 }
 
-async function writeSession(token: string): Promise<void> {
+async function writeSession(token: string, maxAge: number): Promise<void> {
   const jar = await cookies();
   jar.set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
     path: '/',
-    maxAge: MAX_AGE_SECONDS,
+    maxAge,
   });
 }
 
-export async function setOwnerSession(loginId: string, sessionVersion: number | null = null): Promise<void> {
+export async function setOwnerSession(loginId: string, sessionVersion: number | null = null, remember = false): Promise<void> {
   const accountId = loginId.trim().toLowerCase();
+  const maxAge = sessionLifetime('owner', remember);
   await writeSession(createSessionToken({
     role: 'owner',
     email: accountId,
     accountId,
     name: '대표',
     ...(sessionVersion ? { sessionVersion } : {}),
-    exp: Date.now() + MAX_AGE_SECONDS * 1000,
-  }));
+    exp: Date.now() + maxAge * 1000,
+  }), maxAge);
 }
 
 export async function setEmployeeSession(input: {
@@ -152,15 +160,18 @@ export async function setEmployeeSession(input: {
   name: string;
   sessionVersion: number;
   role?: 'employee' | 'bookkeeper' | 'daily';
+  remember?: boolean;
 }): Promise<void> {
+  const role = input.role === 'bookkeeper' ? 'bookkeeper' : input.role === 'daily' ? 'daily' : 'employee';
+  const maxAge = sessionLifetime(role, input.remember === true);
   await writeSession(createSessionToken({
-    role: input.role === 'bookkeeper' ? 'bookkeeper' : input.role === 'daily' ? 'daily' : 'employee',
+    role,
     staffId: input.staffId,
     accountId: input.accountId,
     name: input.name.trim(),
     sessionVersion: input.sessionVersion,
-    exp: Date.now() + MAX_AGE_SECONDS * 1000,
-  }));
+    exp: Date.now() + maxAge * 1000,
+  }), maxAge);
 }
 
 export async function clearAdminSession(): Promise<void> {

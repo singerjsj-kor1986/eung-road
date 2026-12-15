@@ -50,7 +50,7 @@ interface StaffRow {
 
 export type StaffLoginResult =
   | { ok: true; staffId: string; accountId: string; name: string; sessionVersion: number; accessLevel: 'staff' | 'admin' }
-  | { ok: false; inactive: boolean; found: boolean };
+  | { ok: false; inactive: boolean; pending: boolean; found: boolean };
 
 let dummyPasswordHash: Promise<string> | null = null;
 let accessColumn: boolean | null = null;
@@ -205,7 +205,7 @@ export async function authenticateStaff(loginId: string, password: string): Prom
     accountId = normalizeAccountId(loginId);
   } catch {
     await rejectPassword(password);
-    return { ok: false, inactive: false, found: false };
+    return { ok: false, inactive: false, pending: false, found: false };
   }
   const row = await readStaff(`account_id=eq.${accountId}`, true);
   let candidate = password;
@@ -213,14 +213,15 @@ export async function authenticateStaff(loginId: string, password: string): Prom
     candidate = normalizePassword(password);
   } catch {
     await rejectPassword(password);
-    return { ok: false, inactive: false, found: false };
+    return { ok: false, inactive: false, pending: false, found: false };
   }
   const matched = row?.password_hash ? await verifyPassword(candidate, row.password_hash) : false;
   if (!row?.password_hash || !matched) {
     if (!row?.password_hash) await rejectPassword(password);
-    return { ok: false, inactive: false, found: Boolean(row) };
+    return { ok: false, inactive: false, pending: false, found: Boolean(row) };
   }
-  if (row.status !== 'active') return { ok: false, inactive: true, found: true };
+  if (row.status === 'pending') return { ok: false, inactive: true, pending: true, found: true };
+  if (row.status !== 'active') return { ok: false, inactive: true, pending: false, found: true };
   return {
     ok: true,
     staffId: row.id,
@@ -346,7 +347,7 @@ export async function changeOwnStaffPassword(staffId: string, currentPassword: s
   });
 }
 
-export async function setStaffActive(id: string, active: boolean): Promise<StaffAccount> {
+export async function setStaffActive(id: string, active: boolean, actorName = ''): Promise<StaffAccount> {
   const current = await getStaffById(id);
   if (!current) throw new StaffStoreError('직원 계정을 찾지 못했습니다.', 404);
   const row = await patchStaff(id, {
@@ -355,5 +356,24 @@ export async function setStaffActive(id: string, active: boolean): Promise<Staff
     session_version: current.session_version + 1,
     approved_at: current.approved_at ?? new Date().toISOString(),
   });
+  if (active && current.status === 'pending') {
+    try {
+      await staffRest('personnel_events', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          subject_kind: 'staff',
+          subject_id: id,
+          action: 'grant',
+          reason: '권한 부여',
+          actor_name: actorName.slice(0, 80),
+          before_detail: 'pending',
+          after_detail: 'active',
+        }),
+      });
+    } catch {
+      // 인사 이력 테이블이 없어도 권한 부여는 유지합니다.
+    }
+  }
   return toAccount(row);
 }

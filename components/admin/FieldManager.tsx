@@ -489,13 +489,13 @@ export default function FieldManager({ mode, editId = '', returnTo = '' }: { mod
 
       {mode === 'jobs' && (
         <form
-          className="space-y-2.5 rounded-2xl border border-white/10 bg-[#020617] p-3"
+          className="space-y-2.5 rounded-2xl border border-white/10 bg-[#020617] p-3 lg:grid lg:grid-cols-2 lg:gap-x-4 lg:space-y-0"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
           }}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between lg:col-span-2">
             <h2 className="text-lg font-black">{editingId ? '현장 수정' : '현장 등록'}</h2>
             {editingId && (
               <button
@@ -513,8 +513,8 @@ export default function FieldManager({ mode, editId = '', returnTo = '' }: { mod
               </button>
             )}
           </div>
-          <p className="rounded-xl bg-white/5 px-3 py-2 text-xs leading-relaxed text-white/70">내부 정보. 현장명, 업체, 연락처, 주소, 좌표, 시공 항목, 특이사항은 홈페이지에 공개되지 않습니다.</p>
-          <fieldset className="space-y-1.5">
+          <p className="rounded-xl bg-white/5 px-3 py-2 text-xs leading-relaxed text-white/70 lg:col-span-2">내부 정보. 현장명, 업체, 연락처, 주소, 좌표, 시공 항목, 특이사항은 홈페이지에 공개되지 않습니다.</p>
+          <fieldset className="space-y-1.5 lg:col-span-2">
             <legend className="text-xs font-bold text-white/55">1. 시공 기간</legend>
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[11px] font-bold text-white/45">
@@ -602,7 +602,7 @@ export default function FieldManager({ mode, editId = '', returnTo = '' }: { mod
             5. 연락처
             <input ref={phoneRef} className={inputClass} inputMode="tel" autoComplete="tel" value={form.contactPhone} maxLength={20} onChange={editPhone} placeholder="010-0000-0000" />
           </label>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 lg:col-span-2">
             <p className="text-xs font-bold text-white/55">6. 현장 위치</p>
             <LocationFields
               address={form.addressDetail}
@@ -620,7 +620,7 @@ export default function FieldManager({ mode, editId = '', returnTo = '' }: { mod
               onPasteMap={() => void pasteMapLink()}
             />
           </div>
-          <fieldset className="space-y-1.5">
+          <fieldset className="space-y-1.5 lg:col-span-2">
             <legend className="text-xs font-bold text-white/55">7. 시공 항목</legend>
             <div className="grid grid-cols-2 gap-2">
               {LEGACY_SITE_ITEMS.filter((item) => form.workItems.includes(item.id)).map((item) => (
@@ -641,15 +641,15 @@ export default function FieldManager({ mode, editId = '', returnTo = '' }: { mod
               <input className={inputClass} value={form.methodDetail} maxLength={80} onChange={(event) => update('methodDetail', event.target.value)} placeholder="기타 항목 직접 입력" aria-label="기타 항목" />
             )}
           </fieldset>
-          <label className="block space-y-1 text-xs font-bold text-white/55">
+          <label className="block space-y-1 text-xs font-bold text-white/55 lg:col-span-2">
             8. 현장 특이사항
             <textarea className={`${inputClass} min-h-20`} value={form.internalMemo} onChange={(event) => update('internalMemo', event.target.value)} placeholder="현장 전달사항, 작업 시 유의사항" />
           </label>
-          <label className="flex items-start gap-2 text-sm leading-snug text-white/75">
+          <label className="flex items-start gap-2 text-sm leading-snug text-white/75 lg:col-span-2">
             <input type="checkbox" checked={form.isPublic} onChange={(event) => update('isPublic', event.target.checked)} className="mt-0.5" />
             <span>홈페이지에 시공 기간과 시·군·구만 공개</span>
           </label>
-          <button type="submit" className="w-full rounded-xl bg-[#22C55E] py-3 text-sm font-black text-[#020617]">
+          <button type="submit" className="w-full rounded-xl bg-[#22C55E] py-3 text-sm font-black text-[#020617] lg:col-span-2">
             {editingId ? '수정 저장' : '현장 저장'}
           </button>
         </form>

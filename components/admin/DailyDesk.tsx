@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import PlaceSearch from '@/components/admin/PlaceSearch';
 import { applyPhoneEdit } from '@/lib/admin/phone';
-import { formatElapsed, formatKoreaTime, koreaDateTimeLocal, koreaMonthKey, SHIFT_STATUS_LABEL, type ShiftStatus } from '@/lib/admin/dailyRules';
+import { formatElapsed, formatKoreaTime, isLongPending, koreaDateTimeLocal, koreaMonthKey, SHIFT_STATUS_LABEL, type ShiftStatus } from '@/lib/admin/dailyRules';
 
 const BANKS = ['국민', '신한', '우리', '하나', '농협', '기업', '카카오뱅크', '케이뱅크', '토스뱅크', '대구', '부산', '경남', '광주', '전북', '제주', '수협', '산업', '우체국', '새마을', '신협'];
 
@@ -13,6 +13,7 @@ interface Shift {
   workDate: string;
   jobId: string | null;
   jobLabel: string;
+  siteIds?: string[];
   clockInAt: string;
   clockOutAt: string | null;
   originalClockInAt: string;
@@ -133,7 +134,7 @@ export default function DailyDesk() {
     setMonth(`${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`);
   };
 
-  const act = async (action: string, shift: Shift, extra: Record<string, string | null> = {}) => {
+  const act = async (action: string, shift: Shift, extra: Record<string, string | string[] | null> = {}) => {
     setError('');
     setNotice('');
     const response = await fetch('/api/admin/daily-shifts', {
@@ -209,10 +210,70 @@ export default function DailyDesk() {
             </div>
           )}
           <p className="text-[11px] leading-relaxed text-[#475569]">확정 일수와 시간은 승인 완료만, 출근일의 한국 날짜로 집계합니다. 경과시간은 휴게를 빼지 않았고 유급 근로시간이 아닙니다.</p>
-          <div className="space-y-2">
+          <div className="admin-scroll hidden rounded-xl border border-[#E2E8F0] bg-white lg:block">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>이름</th>
+                  <th>근무일</th>
+                  <th>상태</th>
+                  <th>출근</th>
+                  <th>퇴근</th>
+                  <th>경과</th>
+                  <th>관리</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shifts.map((shift) => (
+                  <tr key={shift.id}>
+                    <td className="font-bold">{shift.workerName}</td>
+                    <td>{shift.workDate}</td>
+                    <td>{SHIFT_STATUS_LABEL[shift.status]}{isLongPending(shift.status, shift.workDate) ? ' · 장기 미승인' : ''}</td>
+                    <td>{formatKoreaTime(shift.clockInAt)}</td>
+                    <td>{shift.clockOutAt ? formatKoreaTime(shift.clockOutAt) : '-'}</td>
+                    <td>{shift.elapsedLabel}</td>
+                    <td>
+                      <button type="button" className="mr-1 rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => openDetail(shift)}>상세</button>
+                      {(shift.status === 'pending' || shift.status === 'review') && shift.clockOutAt && <button type="button" className="mr-1 rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => act('approve', shift)}>승인</button>}
+                      {shift.status !== 'rejected' && <button type="button" className="rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => { const reason = window.prompt('반려 사유'); if (reason) act('reject', shift, { reason }); }}>반려</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {tab === 'month' && (
+            <div className="hidden overflow-auto rounded-xl border border-[#E2E8F0] bg-white lg:block">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>일용직</th>
+                    <th>승인 근무일수</th>
+                    <th>경과</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(shifts.filter((shift) => shift.status === 'approved').reduce<Record<string, { days: number; label: string }>>((sum, shift) => {
+                    const current = sum[shift.workerName] ?? { days: 0, label: '' };
+                    current.days += 1;
+                    current.label = current.label ? `${current.label}, ${shift.elapsedLabel}` : shift.elapsedLabel;
+                    sum[shift.workerName] = current;
+                    return sum;
+                  }, {})).map(([name, row]) => (
+                    <tr key={name}>
+                      <td className="font-bold">{name}</td>
+                      <td>{row.days}</td>
+                      <td>{row.label}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="space-y-2 lg:hidden">
             {shifts.map((shift) => (
               <article key={shift.id} className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2">
-                <p className="text-sm font-black">{shift.workerName} · {shift.workDate} · {SHIFT_STATUS_LABEL[shift.status]}</p>
+                <p className="text-sm font-black">{shift.workerName} · {shift.workDate} · {SHIFT_STATUS_LABEL[shift.status]}{isLongPending(shift.status, shift.workDate) ? ' · 장기 미승인' : ''}</p>
                 <p className="text-xs text-[#475569]">{formatKoreaTime(shift.clockInAt)} ~ {shift.clockOutAt ? formatKoreaTime(shift.clockOutAt) : '퇴근 없음'} {shift.elapsedLabel}</p>
                 {shift.attention.length > 0 && <p className="text-xs font-bold text-[#92400E]">{shift.attention.join(' · ')}</p>}
                 <div className="mt-2 flex flex-wrap gap-1">
@@ -278,12 +339,15 @@ function ShiftDetail({
   jobs: JobOption[];
   events: string[];
   onClose: () => void;
-  onSave: (extra: Record<string, string | null>) => void;
+  onSave: (extra: Record<string, string | string[] | null>) => void;
 }) {
   const [clockInAt, setClockInAt] = useState(koreaDateTimeLocal(shift.clockInAt));
   const [clockOutAt, setClockOutAt] = useState(koreaDateTimeLocal(shift.clockOutAt));
-  const [jobId, setJobId] = useState(shift.jobId ?? '');
+  const [jobIds, setJobIds] = useState<string[]>(shift.siteIds?.length ? shift.siteIds : (shift.jobId ? [shift.jobId] : []));
   const [reason, setReason] = useState('');
+  const toggleJob = (id: string) => {
+    setJobIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  };
   return (
     <section className="rounded-2xl border border-[#E2E8F0] bg-white p-3 text-sm">
       <div className="flex items-center justify-between">
@@ -307,12 +371,19 @@ function ShiftDetail({
       <label className="mt-2 block text-xs font-bold">수정 퇴근
         <input type="datetime-local" value={clockOutAt} onChange={(event) => setClockOutAt(event.target.value)} className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-2 py-2" />
       </label>
-      <label className="mt-2 block text-xs font-bold">현장
-        <select value={jobId} onChange={(event) => setJobId(event.target.value)} className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-2 py-2">
-          <option value="">연결 안 함</option>
-          {jobs.map((job) => <option key={job.id} value={job.id}>{job.siteName}</option>)}
-        </select>
-      </label>
+      <fieldset className="mt-2">
+        <legend className="text-xs font-bold">현장</legend>
+        <p className="text-[11px] text-[#475569]">여러 현장을 고를 수 있습니다. 근무일수는 이 날짜 1일로 계산합니다.</p>
+        <div className="mt-1 max-h-40 space-y-1 overflow-auto">
+          {jobs.map((job) => (
+            <label key={job.id} className="flex min-h-11 items-center gap-2 rounded-xl border border-[#E2E8F0] px-2 text-xs">
+              <input type="checkbox" checked={jobIds.includes(job.id)} onChange={() => toggleJob(job.id)} />
+              <span>{job.siteName}</span>
+            </label>
+          ))}
+          {jobs.length === 0 && <p className="text-xs text-[#64748B]">연결할 현장이 없습니다.</p>}
+        </div>
+      </fieldset>
       <label className="mt-2 block text-xs font-bold">수정 사유
         <input value={reason} onChange={(event) => setReason(event.target.value)} className="mt-1 w-full rounded-xl border border-[#E2E8F0] px-2 py-2" />
       </label>
@@ -320,7 +391,7 @@ function ShiftDetail({
         reason,
         clockInAt: clockInAt ? `${clockInAt}:00+09:00` : '',
         clockOutAt: clockOutAt ? `${clockOutAt}:00+09:00` : '',
-        jobId,
+        jobIds,
       })}>근무기록 수정</button>
       <div className="mt-3 space-y-1 text-[11px] leading-relaxed text-[#475569]">
         {events.map((line) => <p key={line}>{line}</p>)}

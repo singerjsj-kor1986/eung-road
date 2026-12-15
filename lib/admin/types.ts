@@ -85,6 +85,10 @@ export interface FieldJob {
   createdByName: string | null;
   /** 마지막 수정 계정 이름. 과거 기록은 null입니다. */
   updatedByName: string | null;
+  /** 논리 삭제 시각. 일반 목록과 공개 일정에서는 제외합니다. */
+  deletedAt: string | null;
+  deleteReason: string | null;
+  deletedByName: string | null;
 }
 
 /** 공개 홈에 전달할 수 있는 유일한 일정 형태 */

@@ -120,6 +120,15 @@ export function countsAsConfirmed(status: ShiftStatus): boolean {
   return status === 'approved';
 }
 
+/** 퇴근 후 3일 이상 승인이나 반려가 없으면 장기 미승인입니다. 기록은 지우거나 자동 승인하지 않습니다. */
+export function isLongPending(status: ShiftStatus, workDate: string, today = koreaDateKey(new Date())): boolean {
+  if (status !== 'pending' && status !== 'review') return false;
+  const start = Date.parse(`${workDate}T00:00:00+09:00`);
+  const now = Date.parse(`${today}T00:00:00+09:00`);
+  if (!Number.isFinite(start) || !Number.isFinite(now)) return false;
+  return now - start >= 3 * 24 * 60 * 60 * 1000;
+}
+
 export interface MonthShift {
   workerId: string;
   workDate: string;

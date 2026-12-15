@@ -113,6 +113,7 @@ export interface ShiftView {
   workDate: string;
   jobId: string | null;
   jobLabel: string;
+  siteIds: string[];
   clockInAt: string;
   clockOutAt: string | null;
   originalClockInAt: string;
@@ -189,6 +190,9 @@ async function dailyRest(path: string, init: RequestInit = {}): Promise<Response
     if (body.includes('daily_shift_reason')) throw new DailyStoreError('사유를 입력하세요.', 400);
     if (body.includes('daily_shift_work_date') || body.includes('daily_shifts_work_date_check')) {
       throw new DailyStoreError('근무일은 확정된 출근 시각의 한국 날짜와 같아야 합니다.', 400);
+    }
+    if (body.includes('42501') || body.includes('permission denied')) {
+      throw new DailyStoreError('추가 현장 연결을 저장하지 못했습니다. 최신 personnel.sql을 테스트 데이터베이스에 적용하세요.', 503);
     }
     if (body.includes('23505')) throw new DailyStoreError('이미 있는 기록입니다.', 409);
     if (body.includes('PGRST202') || body.includes('PGRST205') || body.includes('42P01') || body.includes('42703') || body.includes('does not exist')) {
@@ -267,7 +271,9 @@ function farthestDistance(row: ShiftRow): number | null {
   return values.length ? Math.max(...values) : null;
 }
 
-function toShift(row: ShiftRow, workerName: string, now: Date, includeGps: boolean): ShiftView {
+function toShift(row: ShiftRow, workerName: string, now: Date, includeGps: boolean, sites: { jobId: string; jobLabel: string }[] = []): ShiftView {
+  const siteIds = [...new Set([row.job_id, ...sites.map((site) => site.jobId)].filter((id): id is string => Boolean(id)))];
+  const labels = [...new Set([row.job_label, ...sites.map((site) => site.jobLabel)].map((label) => label.trim()).filter(Boolean))];
   const elapsed = elapsedMs(row.clock_in_at, row.clock_out_at);
   return {
     id: row.id,
@@ -275,7 +281,8 @@ function toShift(row: ShiftRow, workerName: string, now: Date, includeGps: boole
     workerName,
     workDate: row.work_date,
     jobId: row.job_id,
-    jobLabel: row.job_label,
+    jobLabel: labels.join(' · ') || row.job_label,
+    siteIds,
     clockInAt: row.clock_in_at,
     clockOutAt: row.clock_out_at,
     originalClockInAt: row.original_clock_in_at,
@@ -341,6 +348,45 @@ async function workerNames(ids: string[]): Promise<Map<string, string>> {
   const rows = (await response.json()) as { id: string; display_name: string }[];
   rows.forEach((row) => map.set(row.id, row.display_name));
   return map;
+}
+
+async function loadShiftSites(shiftIds: string[]): Promise<Map<string, { jobId: string; jobLabel: string }[]>> {
+  const ids = [...new Set(shiftIds.filter((id) => UUID.test(id)))];
+  const grouped = new Map<string, { jobId: string; jobLabel: string }[]>();
+  if (ids.length === 0) return grouped;
+  const response = await dailyRest(
+    `daily_shift_sites?shift_id=in.(${ids.join(',')})&select=shift_id,job_id,job_label&order=created_at.asc`,
+    { headers: { Accept: 'application/json' } },
+  );
+  const rows = (await response.json()) as { shift_id: string; job_id: string | null; job_label: string }[];
+  rows.forEach((row) => {
+    if (!row.job_id) return;
+    const list = grouped.get(row.shift_id) ?? [];
+    if (!list.some((item) => item.jobId === row.job_id)) list.push({ jobId: row.job_id, jobLabel: row.job_label });
+    grouped.set(row.shift_id, list);
+  });
+  return grouped;
+}
+
+async function replaceShiftSites(shiftId: string, sites: { id: string; name: string }[]): Promise<void> {
+  const existing = await dailyRest(
+    `daily_shift_sites?shift_id=eq.${shiftId}&select=id,job_id`,
+    { headers: { Accept: 'application/json' } },
+  );
+  const rows = (await existing.json()) as { id: string; job_id: string | null }[];
+  const wanted = new Set(sites.map((site) => site.id));
+  const remove = rows.filter((row) => !row.job_id || !wanted.has(row.job_id)).map((row) => row.id);
+  if (remove.length > 0) {
+    await dailyRest(`daily_shift_sites?id=in.(${remove.join(',')})`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+  }
+  const present = new Set(rows.map((row) => row.job_id).filter((id): id is string => Boolean(id)));
+  const missing = sites.filter((site) => !present.has(site.id));
+  if (missing.length === 0) return;
+  await dailyRest('daily_shift_sites', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify(missing.map((site) => ({ shift_id: shiftId, job_id: site.id, job_label: site.name.slice(0, 80) }))),
+  });
 }
 
 async function jobPoint(jobId: string | null): Promise<{ id: string; name: string; lat: number | null; lng: number | null } | null> {
@@ -752,8 +798,9 @@ export async function listManagedShifts(input: {
   const merged = new Map<string, ShiftRow>();
   [...monthRows, ...queueRows].forEach((row) => merged.set(row.id, row));
   const names = await workerNames([...merged.values()].map((row) => row.worker_id));
+  const sites = await loadShiftSites([...merged.values()].map((row) => row.id));
   const now = new Date();
-  let shifts = [...merged.values()].map((row) => toShift(row, names.get(row.worker_id) ?? '', now, true));
+  let shifts = [...merged.values()].map((row) => toShift(row, names.get(row.worker_id) ?? '', now, true, sites.get(row.id) ?? []));
   const needle = (input.name ?? '').trim();
   if (needle) shifts = shifts.filter((row) => row.workerName.includes(needle));
   if (input.status && input.status !== 'all') shifts = shifts.filter((row) => row.status === input.status);
@@ -890,6 +937,7 @@ export async function editShift(id: string, actor: AdminActor, input: {
   clockInAt?: string;
   clockOutAt?: string;
   jobId?: string | null;
+  jobIds?: string[];
   expectedUpdatedAt?: string;
 }): Promise<void> {
   const row = await readShift(id);
@@ -901,9 +949,18 @@ export async function editShift(id: string, actor: AdminActor, input: {
     throw new DailyStoreError('근무시간 형식이 올바르지 않습니다.', 400);
   }
   if (clockOut && clockOut < clockIn) throw new DailyStoreError('퇴근 시각은 출근 시각보다 빠를 수 없습니다.', 400);
-  const jobId = input.jobId === undefined ? row.job_id : input.jobId || null;
-  const job = await jobPoint(jobId);
+  const requested = input.jobIds ?? (input.jobId === undefined ? undefined : [input.jobId].filter((value): value is string => Boolean(value)));
+  const uniqueIds = requested === undefined
+    ? undefined
+    : [...new Set(requested.map((value) => value.trim()).filter(Boolean))];
+  if (uniqueIds && uniqueIds.length > 12) throw new DailyStoreError('하루에 연결할 현장은 12개까지입니다.', 400);
+  if (uniqueIds?.some((value) => !UUID.test(value))) throw new DailyStoreError('연결할 현장을 찾지 못했습니다.', 404);
+  const linked = uniqueIds === undefined ? null : await Promise.all(uniqueIds.map((value) => jobPoint(value)));
+  if (linked?.some((job) => !job)) throw new DailyStoreError('연결할 현장을 찾지 못했습니다.', 404);
+  const jobId = linked ? (linked[0]?.id ?? null) : (input.jobId === undefined ? row.job_id : input.jobId || null);
+  const job = linked ? (linked[0] ?? null) : await jobPoint(jobId);
   if (jobId && !job) throw new DailyStoreError('연결할 현장을 찾지 못했습니다.', 404);
+  if (linked) await replaceShiftSites(id, linked.slice(1).filter((item): item is { id: string; name: string; lat: number | null; lng: number | null } => Boolean(item)));
   const inDistance = distanceToJob(row.clock_in_lat, row.clock_in_lng, job);
   const outDistance = distanceToJob(row.clock_out_lat, row.clock_out_lng, job);
   const elapsed = clockOut ? clockOut.getTime() - clockIn.getTime() : null;

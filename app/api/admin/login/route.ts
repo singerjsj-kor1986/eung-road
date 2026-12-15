@@ -45,9 +45,10 @@ export async function POST(request: Request) {
     return adminError('로그인 시도가 많습니다. 15분 뒤에 다시 시도하세요.', 429);
   }
 
-  const body = (await request.json().catch(() => null)) as { loginId?: string; password?: string } | null;
+  const body = (await request.json().catch(() => null)) as { loginId?: string; password?: string; remember?: boolean } | null;
   const loginId = body?.loginId ?? '';
   const password = body?.password ?? '';
+  const remember = body?.remember === true;
 
   let lookup: 'migrated' | 'unmigrated' | 'unavailable' = 'unavailable';
   let ownerAccountId: string | null = null;
@@ -65,7 +66,7 @@ export async function POST(request: Request) {
       if (result.matchedId && result.ok) {
         if (await roleConflict(result.accountId, 'owner', result.accountId)) return adminError(SHARED_ID, 409);
         await clearLoginFailures(clientKey);
-        await setOwnerSession(result.accountId, result.sessionVersion);
+        await setOwnerSession(result.accountId, result.sessionVersion, remember);
         return NextResponse.json({ ok: true, role: 'owner', name: '대표' });
       }
       if (result.matchedId && !result.ok) {
@@ -92,7 +93,7 @@ export async function POST(request: Request) {
     }
     if (await roleConflict(loginId.trim().toLowerCase(), 'owner', null)) return adminError(SHARED_ID, 409);
     await clearLoginFailures(clientKey);
-    await setOwnerSession(loginId);
+    await setOwnerSession(loginId, null, remember);
     return NextResponse.json({ ok: true, role: 'owner', name: '대표' });
   }
 
@@ -107,9 +108,10 @@ export async function POST(request: Request) {
       if (await roleConflict(staff.accountId, 'staff', ownerAccountId)) return adminError(SHARED_ID, 409);
       await clearLoginFailures(clientKey);
       const role = staff.accessLevel === 'admin' ? 'bookkeeper' : 'employee';
-      await setEmployeeSession({ ...staff, role });
+      await setEmployeeSession({ ...staff, role, remember });
       return NextResponse.json({ ok: true, role, name: staff.name });
     }
+    if (staff.pending) return adminError('권한 부여 대기 중입니다. 대표가 권한을 부여한 뒤 로그인할 수 있습니다.', 403);
     if (staff.inactive) return adminError('사용이 중지된 계정입니다. 대표 관리자에게 문의하세요.', 403);
     if (staff.found) {
       await recordLoginFailure(clientKey);
@@ -130,7 +132,7 @@ export async function POST(request: Request) {
     }
     if (await roleConflict(daily.accountId, 'daily', ownerAccountId)) return adminError(SHARED_ID, 409);
     await clearLoginFailures(clientKey);
-    await setEmployeeSession({ ...daily, role: 'daily' });
+    await setEmployeeSession({ ...daily, role: 'daily', remember });
     return NextResponse.json({ ok: true, role: 'daily', name: daily.name });
   } catch (error) {
     if (error instanceof DailyStoreError && error.status !== 503) return adminError(error.message, error.status);

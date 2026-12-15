@@ -2,18 +2,20 @@
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { formatWon, lineAmount, summarize, VatMode, WORKFLOW_LABEL, WorkflowStatus } from '@/lib/admin/billingMath';
+import { displayWorkflow, formatWon, lineAmount, summarize, VatMode, WORKFLOW_LABEL, WorkflowStatus } from '@/lib/admin/billingMath';
 import { currentMonthRange, oneYearEnd, recentRange } from '@/lib/admin/jobPeriod';
 import { getKoreaTodayKey } from '@/lib/schedule/utils';
 import { PHOTO_PHASES } from '@/lib/admin/types';
 
 interface Totals {
+  settlement: number;
   invoice: number;
   paid: number;
   outstanding: number;
   unbilled: number;
   billedOutstanding: number;
   overpaid: number;
+  uncollected: number;
 }
 
 interface BillingJob {
@@ -28,6 +30,10 @@ interface BillingJob {
   outstanding: number;
   overpaid: number;
   overdue: boolean;
+  unbilled: number;
+  billedOutstanding: number;
+  settlementTotal: number;
+  dueOn: string;
 }
 
 interface LineDraft {
@@ -46,7 +52,7 @@ interface DetailPhoto {
   originalName: string;
 }
 
-const EMPTY_TOTALS: Totals = { invoice: 0, paid: 0, outstanding: 0, unbilled: 0, billedOutstanding: 0, overpaid: 0 };
+const EMPTY_TOTALS: Totals = { settlement: 0, invoice: 0, paid: 0, outstanding: 0, unbilled: 0, billedOutstanding: 0, overpaid: 0, uncollected: 0 };
 const inputClass = 'min-w-0 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#172B42]';
 
 function Icon({ name }: { name: 'detail' | 'sheet' | 'settle' | 'pay' }) {
@@ -72,6 +78,7 @@ export default function BillingDesk({
   page,
   view,
   jobId,
+  canDelete = false,
 }: {
   from: string;
   to: string;
@@ -81,6 +88,7 @@ export default function BillingDesk({
   page: number;
   view: string;
   jobId: string;
+  canDelete?: boolean;
 }) {
   const router = useRouter();
   const today = useMemo(() => getKoreaTodayKey(), []);
@@ -96,6 +104,7 @@ export default function BillingDesk({
   const [message, setMessage] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const replaceQuery = (next: { from?: string; to?: string; q?: string; status?: string; late?: boolean; page?: number; view?: string; job?: string }) => {
     const params = new URLSearchParams();
@@ -121,7 +130,6 @@ export default function BillingDesk({
   };
 
   useEffect(() => {
-    if (view && jobId) return;
     let active = true;
     const params = new URLSearchParams();
     if (from) params.set('from', from);
@@ -152,26 +160,99 @@ export default function BillingDesk({
     return () => {
       active = false;
     };
-  }, [from, to, query, status, late, page, view, jobId]);
+  }, [from, to, query, status, late, page, view, jobId, refreshKey]);
 
-  if (view === 'settle' && jobId) return <SettlementView jobId={jobId} onBack={() => replaceQuery({ view: '', job: '' })} />;
-  if (view === 'collect' && jobId) return <CollectionView jobId={jobId} today={today} onBack={() => replaceQuery({ view: '', job: '' })} />;
-  if (view === 'sheet' && jobId) return <PhotoSheetView jobId={jobId} onBack={() => replaceQuery({ view: '', job: '' })} />;
+  const changed = () => setRefreshKey((value) => value + 1);
+
+  const reopen = async (job: BillingJob) => {
+    const reason = window.prompt(`${job.siteName} 완료취소를 현장조회로 되돌립니다. 사유를 입력하세요.`);
+    if (!reason || reason.trim().length < 2) return;
+    const send = (voidSettlement: boolean) => fetch(`/api/admin/jobs/${job.jobId}/lifecycle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reopen', reason: reason.trim(), voidSettlement }),
+    });
+    const response = await send(false);
+    const data = await response.json();
+    if (!response.ok && String(data.error ?? '').includes('확정 정산')) {
+      if (!window.confirm('확정 정산이 있습니다. 정산을 임시 상태로 되돌리고 사유를 남긴 뒤 현장조회로 복귀할까요?')) {
+        setMessage(data.error);
+        return;
+      }
+      const retry = await send(true);
+      const retryData = await retry.json();
+      if (!retry.ok) {
+        setMessage(retryData.error ?? '완료취소하지 못했습니다.');
+        return;
+      }
+    } else if (!response.ok) {
+      setMessage(data.error ?? '완료취소하지 못했습니다.');
+      return;
+    }
+    setMessage('완료를 취소해 현장조회로 되돌렸습니다.');
+    changed();
+  };
+
+  const removeJob = async (job: BillingJob) => {
+    const reason = window.prompt(`${job.siteName} 현장을 대금 목록에서 제외합니다. 삭제 사유를 입력하세요.`);
+    if (!reason || reason.trim().length < 2) return;
+    const siteName = window.prompt('확인을 위해 현장명을 그대로 입력하세요.', job.siteName);
+    if (siteName == null) return;
+    const send = (voidSettlement: boolean) => fetch(`/api/admin/jobs/${job.jobId}/lifecycle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', reason: reason.trim(), siteName: siteName.trim(), voidSettlement }),
+    });
+    const response = await send(false);
+    const data = await response.json();
+    if (!response.ok && String(data.error ?? '').includes('확정 정산')) {
+      if (!window.confirm('확정 정산이 있습니다. 정산취소 이력을 남기고 목록에서 제외할까요? 사진과 입금 기록은 지우지 않습니다.')) {
+        setMessage(data.error);
+        return;
+      }
+      const retry = await send(true);
+      const retryData = await retry.json();
+      if (!retry.ok) {
+        setMessage(retryData.error ?? '삭제하지 못했습니다.');
+        return;
+      }
+    } else if (!response.ok) {
+      setMessage(data.error ?? '삭제하지 못했습니다.');
+      return;
+    }
+    setMessage('현장을 목록에서 제외했습니다.');
+    changed();
+  };
 
   return (
     <div className="space-y-2">
       <h2 className="text-lg font-black text-[#172B42]">공사대금 관리</h2>
       {!storageReady && <p className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs leading-relaxed text-[#92400E]">정산과 입금을 저장하려면 supabase/billing.sql 을 실행하세요. 기존 현장은 삭제되지 않습니다.</p>}
-      <div className="rounded-xl border border-[#E2E8F0] bg-white px-2 py-1.5 text-[11px] leading-snug text-[#172B42]">
-        <p className="font-black">현재 검색 조건</p>
-        <p>청구 {formatWon(filteredTotals.invoice)} · 입금 {formatWon(filteredTotals.paid)} · 미수 {formatWon(filteredTotals.outstanding)}</p>
-        <p>미청구 공사금액 {formatWon(filteredTotals.unbilled)} · 청구 후 미수금 {formatWon(filteredTotals.billedOutstanding)}{filteredTotals.overpaid > 0 ? ` · 초과 ${formatWon(filteredTotals.overpaid)}` : ''}</p>
-        <p className="text-[#64748B]">전체 완료 현장 청구 {formatWon(allTotals.invoice)} · 입금 {formatWon(allTotals.paid)} · 미수 {formatWon(allTotals.outstanding)}</p>
+      <div className="grid grid-cols-2 gap-1 text-[11px] lg:grid-cols-6">
+        {[
+          ['총 정산금액', filteredTotals.settlement, false],
+          ['총 청구금액', filteredTotals.invoice, false],
+          ['총 미청구금액', filteredTotals.unbilled, false],
+          ['총 입금액', filteredTotals.paid, false],
+          ['청구 후 미수금', filteredTotals.billedOutstanding, false],
+          ['총 미회수금액', filteredTotals.uncollected, true],
+        ].map(([label, amount, emphasis]) => (
+          <div key={String(label)} className={`rounded-xl border px-2 py-1.5 ${emphasis ? 'border-[#15803D] bg-[#F0FDF4]' : 'border-[#E2E8F0] bg-white'}`}>
+            <p className="text-[#475569]">{label}</p>
+            <p className={`font-black ${emphasis ? 'text-base text-[#15803D]' : ''}`}>{formatWon(Number(amount))}</p>
+          </div>
+        ))}
       </div>
+      <p className="text-[11px] leading-snug text-[#64748B]">
+        현재 검색 조건 집계입니다. 전체 완료 현장은 정산 {formatWon(allTotals.settlement)} · 청구 {formatWon(allTotals.invoice)} · 미청구 {formatWon(allTotals.unbilled)} · 입금 {formatWon(allTotals.paid)} · 청구 후 미수 {formatWon(allTotals.billedOutstanding)} · 미회수 {formatWon(allTotals.uncollected)}
+        {filteredTotals.overpaid > 0 ? ` · 현재 조건 초과 입금 ${formatWon(filteredTotals.overpaid)}` : ''}
+        {allTotals.overpaid > 0 ? ` · 전체 초과 입금 ${formatWon(allTotals.overpaid)}` : ''}
+        . 초과 입금은 다른 현장 미수와 상계하지 않습니다. 수금 완료 현장은 미회수에 포함하지 않습니다.
+      </p>
       {message && <p className="text-xs text-[#172B42]">{message}</p>}
       <div className="flex gap-1">
         <button type="button" onClick={() => setPanel(panel === 'period' ? null : 'period')} className="h-8 flex-1 rounded-full border border-[#E2E8F0] bg-white text-[11px] font-bold">{from && to ? `${from.slice(5)}~${to.slice(5)}` : '완료일'}</button>
-        <button type="button" onClick={() => setPanel(panel === 'filter' ? null : 'filter')} className="h-8 flex-1 rounded-full border border-[#E2E8F0] bg-white text-[11px] font-bold">{late ? '입금 지연' : status ? WORKFLOW_LABEL[status as WorkflowStatus] : '상태'}</button>
+        <button type="button" onClick={() => setPanel(panel === 'filter' ? null : 'filter')} className="h-8 flex-1 rounded-full border border-[#E2E8F0] bg-white text-[11px] font-bold">{late ? '입금 지연' : status === 'open' ? '관리 중' : status === 'all' || !status ? '전체' : WORKFLOW_LABEL[status as WorkflowStatus]}</button>
       </div>
       {panel === 'period' && (
         <form className="space-y-1 rounded-xl border border-[#E2E8F0] bg-white p-2" onSubmit={(event) => {
@@ -202,7 +283,9 @@ export default function BillingDesk({
       )}
       {panel === 'filter' && (
         <div className="flex flex-wrap gap-1 rounded-xl border border-[#E2E8F0] bg-white p-2">
-          <button type="button" className="rounded-full border px-2 py-1 text-[11px] font-bold" onClick={() => { setPanel(null); replaceQuery({ status: '', late: false, page: 1 }); }}>전체</button>
+          <button type="button" className="rounded-full border px-2 py-1 text-[11px] font-bold" onClick={() => { setPanel(null); replaceQuery({ status: 'open', late: false, page: 1 }); }}>관리 중</button>
+          <button type="button" className="rounded-full border px-2 py-1 text-[11px] font-bold" onClick={() => { setPanel(null); replaceQuery({ status: 'all', late: false, page: 1 }); }}>전체</button>
+          <button type="button" className="rounded-full border px-2 py-1 text-[11px] font-bold" onClick={() => { setPanel(null); replaceQuery({ status: 'collected', late: false, page: 1 }); }}>수금 완료</button>
           {(Object.keys(WORKFLOW_LABEL) as WorkflowStatus[]).map((id) => (
             <button key={id} type="button" className="rounded-full border px-2 py-1 text-[11px] font-bold" onClick={() => { setPanel(null); replaceQuery({ status: id, page: 1 }); }}>{WORKFLOW_LABEL[id]}</button>
           ))}
@@ -214,22 +297,72 @@ export default function BillingDesk({
         <button type="submit" className="rounded-xl bg-[#15803D] px-3 text-xs font-black text-white">검색</button>
       </form>
       {loading ? <p className="text-sm text-[#64748B]">불러오는 중...</p> : jobs.length === 0 ? <p className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-4 text-center text-sm text-[#64748B]">조건에 맞는 완료 현장이 없습니다.</p> : (
-        <ul className="space-y-1.5">
+        <>
+        <div className="admin-scroll hidden rounded-xl border border-[#E2E8F0] bg-white lg:block">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>시공완료일</th>
+                <th>현장명</th>
+                <th className="hidden xl:table-cell">업체명</th>
+                <th>정산금액</th>
+                <th className="hidden xl:table-cell">청구금액</th>
+                <th>미청구금액</th>
+                <th>입금액</th>
+                <th>청구 후 미수금</th>
+                <th className="hidden xl:table-cell">입금 예정일</th>
+                <th>상태</th>
+                <th>관리</th>
+              </tr>
+            </thead>
+            <tbody>
+              {jobs.map((job) => (
+                <tr key={job.jobId}>
+                  <td>{job.completedOn || '-'}</td>
+                  <td className="font-bold">{job.siteName}</td>
+                  <td className="hidden xl:table-cell">{job.clientName || '-'}</td>
+                  <td>{formatWon(job.settlementTotal)}</td>
+                  <td className="hidden xl:table-cell">{formatWon(job.invoiceAmount)}</td>
+                  <td>{formatWon(job.unbilled)}</td>
+                  <td>{formatWon(job.paid)}{job.overpaid > 0 ? ` 초과 ${formatWon(job.overpaid)}` : ''}</td>
+                  <td>{formatWon(job.billedOutstanding)}</td>
+                  <td className="hidden xl:table-cell">{job.dueOn || '-'}</td>
+                  <td>{displayWorkflow(job.status, job.overdue)}</td>
+                  <td>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => setOpenId(openId === job.jobId ? null : job.jobId)} className="rounded border px-1.5 py-1 text-[11px] font-bold">상세</button>
+                      <button type="button" onClick={() => replaceQuery({ view: 'sheet', job: job.jobId })} className="rounded border px-1.5 py-1 text-[11px] font-bold">사진대지</button>
+                      <button type="button" onClick={() => replaceQuery({ view: 'settle', job: job.jobId })} className="rounded border px-1.5 py-1 text-[11px] font-bold">정산</button>
+                      <button type="button" onClick={() => replaceQuery({ view: 'collect', job: job.jobId })} className="rounded border px-1.5 py-1 text-[11px] font-bold">청구·수금</button>
+                      <button type="button" onClick={() => void reopen(job)} className="rounded border px-1.5 py-1 text-[11px] font-bold">완료취소</button>
+                      {canDelete && <button type="button" onClick={() => void removeJob(job)} className="rounded border border-[#FECACA] px-1.5 py-1 text-[11px] font-bold text-[#B91C1C]">삭제</button>}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <ul className="space-y-1.5 lg:hidden">
           {jobs.map((job) => (
             <li key={job.jobId} className="rounded-xl border border-[#E2E8F0] bg-white px-2 py-1.5">
               <p className="truncate text-sm font-black leading-tight">{job.siteName}</p>
-              <p className="truncate text-[11px] leading-tight text-[#475569]">{job.clientName || '업체 없음'} · {job.completedOn || '완료일 없음'} · {WORKFLOW_LABEL[job.status]}{job.overdue ? ' · 지연' : ''}</p>
-              <p className="truncate text-[11px] leading-tight text-[#64748B]">청구 {formatWon(job.invoiceAmount)} · 입금 {formatWon(job.paid)} · 미수 {formatWon(job.outstanding)}{job.overpaid > 0 ? ` · 초과 ${formatWon(job.overpaid)}` : ''}</p>
+              <p className="truncate text-[11px] leading-tight text-[#475569]">{job.clientName || '업체 없음'} · {job.completedOn || '완료일 없음'} · {displayWorkflow(job.status, job.overdue)}</p>
+              <p className="text-sm font-black text-[#15803D]">정산 {formatWon(job.settlementTotal)}</p>
+              <p className="truncate text-[11px] leading-tight text-[#64748B]">미청구 {formatWon(job.unbilled)} · 입금 {formatWon(job.paid)} · 미수 {formatWon(job.billedOutstanding)}{job.overpaid > 0 ? ` · 초과 ${formatWon(job.overpaid)}` : ''}</p>
               <div className="mt-1 flex flex-nowrap gap-1">
                 <button type="button" onClick={() => setOpenId(openId === job.jobId ? null : job.jobId)} className="inline-flex h-8 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-2 text-[11px] font-bold"><Icon name="detail" />{openId === job.jobId ? '닫기' : '상세'}</button>
                 <button type="button" onClick={() => replaceQuery({ view: 'sheet', job: job.jobId })} className="inline-flex h-8 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-2 text-[11px] font-bold"><Icon name="sheet" />사진대지</button>
                 <button type="button" onClick={() => replaceQuery({ view: 'settle', job: job.jobId })} className="inline-flex h-8 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-2 text-[11px] font-bold"><Icon name="settle" />정산</button>
                 <button type="button" onClick={() => replaceQuery({ view: 'collect', job: job.jobId })} className="inline-flex h-8 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-2 text-[11px] font-bold"><Icon name="pay" />청구·수금</button>
+                <button type="button" onClick={() => void reopen(job)} className="inline-flex h-8 items-center whitespace-nowrap rounded-full border border-[#E2E8F0] px-2 text-[11px] font-bold">완료취소</button>
+                {canDelete && <button type="button" onClick={() => void removeJob(job)} className="inline-flex h-8 items-center whitespace-nowrap rounded-full border border-[#FECACA] px-2 text-[11px] font-bold text-[#B91C1C]">삭제</button>}
               </div>
               {openId === job.jobId && <p className="mt-1 text-[11px] text-[#475569]">{job.region}{job.overdue ? ' · 입금 예정일이 지났습니다.' : ''}{job.overpaid > 0 ? ' · 청구액보다 많이 입금되었습니다.' : ''}</p>}
             </li>
           ))}
         </ul>
+        </>
       )}
       {pages > 1 && (
         <div className="flex items-center justify-between text-xs font-bold">
@@ -238,11 +371,51 @@ export default function BillingDesk({
           <button type="button" disabled={page >= pages} onClick={() => replaceQuery({ page: page + 1 })} className="disabled:opacity-30">다음</button>
         </div>
       )}
+      {view === 'settle' && jobId && <SettlementView jobId={jobId} onBack={() => replaceQuery({ view: '', job: '' })} onChanged={changed} />}
+      {view === 'collect' && jobId && <CollectionView jobId={jobId} today={today} onBack={() => replaceQuery({ view: '', job: '' })} onChanged={changed} />}
+      {view === 'sheet' && jobId && <PhotoSheetView jobId={jobId} onBack={() => replaceQuery({ view: '', job: '' })} />}
+      {canDelete && <DeletedJobs onRestored={changed} />}
     </div>
   );
 }
 
-function SettlementView({ jobId, onBack }: { jobId: string; onBack: () => void }) {
+function DeletedJobs({ onRestored }: { onRestored: () => void }) {
+  const [jobs, setJobs] = useState<Array<{ id: string; siteName: string; deleteReason: string | null; deletedAt: string | null }>>([]);
+  const [open, setOpen] = useState(false);
+  const load = async () => {
+    const response = await fetch('/api/admin/jobs?deleted=1');
+    const data = await response.json();
+    if (response.ok) setJobs(data.jobs ?? []);
+  };
+  const restore = async (job: { id: string; siteName: string }) => {
+    const reason = window.prompt(`${job.siteName} 현장을 복구할 사유를 입력하세요.`);
+    if (!reason || reason.trim().length < 2) return;
+    const response = await fetch(`/api/admin/jobs/${job.id}/lifecycle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'restore', reason: reason.trim() }),
+    });
+    const data = await response.json();
+    if (!response.ok) return;
+    await load();
+    onRestored();
+    void data;
+  };
+  return (
+    <div className="rounded-xl border border-[#E2E8F0] bg-white p-2 text-xs">
+      <button type="button" className="font-bold" onClick={() => { setOpen((value) => !value); if (!open) void load(); }}>{open ? '삭제 현장 닫기' : '삭제된 현장'}</button>
+      {open && jobs.map((job) => (
+        <div key={job.id} className="mt-1 flex items-center justify-between gap-2">
+          <span>{job.siteName} · {job.deleteReason || '사유 없음'}</span>
+          <button type="button" className="font-bold text-[#15803D]" onClick={() => void restore(job)}>복구</button>
+        </div>
+      ))}
+      {open && jobs.length === 0 && <p className="mt-1 text-[#64748B]">삭제된 현장이 없습니다.</p>}
+    </div>
+  );
+}
+
+function SettlementView({ jobId, onBack, onChanged }: { jobId: string; onBack: () => void; onChanged: () => void }) {
   const [lines, setLines] = useState<LineDraft[]>([{ workItem: '', spec: '', unit: '', quantity: '1', unitPrice: '' }]);
   const [vatMode, setVatMode] = useState<VatMode>('exclusive');
   const [memo, setMemo] = useState('');
@@ -281,7 +454,7 @@ function SettlementView({ jobId, onBack }: { jobId: string; onBack: () => void }
 
   const save = async (state: 'draft' | 'confirmed') => {
     setMessage('');
-    const response = await fetch('/api/admin/billing', {
+    const send = (correctionReason: string) => fetch('/api/admin/billing', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -290,15 +463,25 @@ function SettlementView({ jobId, onBack }: { jobId: string; onBack: () => void }
         state,
         vatMode,
         memo,
+        correctionReason,
         lines: lines.map((line) => ({ ...line, quantity: Number(line.quantity) || 0, unitPrice: Number(line.unitPrice) || 0 })),
       }),
     });
-    const data = await response.json();
+    let response = await send('');
+    let data = await response.json();
+    if (!response.ok && String(data.error ?? '').includes('정산')) {
+      const reason = window.prompt('청구 또는 입금 이후의 정산 변경 사유');
+      if (reason && reason.trim().length >= 2) {
+        response = await send(reason.trim());
+        data = await response.json();
+      }
+    }
     setMessage(response.ok ? (state === 'confirmed' ? '정산을 확정했습니다.' : '정산을 임시 저장했습니다.') : (data.error ?? '저장하지 못했습니다.'));
+    if (response.ok) onChanged();
   };
 
   return (
-    <div className="space-y-2">
+    <div className="fixed inset-0 z-40 overflow-auto bg-[#F4F6F8] p-3 lg:left-56">
       <button type="button" onClick={onBack} className="text-xs font-bold text-[#15803D]">목록</button>
       <h2 className="text-lg font-black">정산</h2>
       <p className="text-sm font-bold">{jobName}</p>
@@ -333,7 +516,7 @@ function SettlementView({ jobId, onBack }: { jobId: string; onBack: () => void }
   );
 }
 
-function CollectionView({ jobId, today, onBack }: { jobId: string; today: string; onBack: () => void }) {
+function CollectionView({ jobId, today, onBack, onChanged }: { jobId: string; today: string; onBack: () => void; onChanged: () => void }) {
   const [jobName, setJobName] = useState('');
   const [amount, setAmount] = useState('');
   const [billedOn, setBilledOn] = useState(today);
@@ -342,9 +525,10 @@ function CollectionView({ jobId, today, onBack }: { jobId: string; today: string
   const [paidOn, setPaidOn] = useState(today);
   const [paidAmount, setPaidAmount] = useState('');
   const [paidMemo, setPaidMemo] = useState('');
-  const [payments, setPayments] = useState<Array<{ id: string; paidOn: string; amount: number; memo: string }>>([]);
+  const [payments, setPayments] = useState<Array<{ id: string; paidOn: string; amount: number; memo: string; cancelledAt?: string | null; cancelReason?: string }>>([]);
   const [summary, setSummary] = useState<BillingJob | null>(null);
   const [message, setMessage] = useState('');
+  const [paying, setPaying] = useState(false);
 
   const load = async () => {
     const response = await fetch(`/api/admin/billing?job=${jobId}`);
@@ -393,33 +577,68 @@ function CollectionView({ jobId, today, onBack }: { jobId: string; today: string
     const response = await fetch('/api/admin/billing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jobId, ...body }) });
     const data = await response.json();
     setMessage(response.ok ? '저장했습니다.' : (data.error ?? '저장하지 못했습니다.'));
-    if (response.ok) await load();
+    if (response.ok) {
+      await load();
+      onChanged();
+    }
   };
 
   return (
-    <div className="space-y-2">
+    <div className="fixed inset-0 z-40 overflow-auto bg-[#F4F6F8] p-3 lg:left-56">
       <button type="button" onClick={onBack} className="text-xs font-bold text-[#15803D]">목록</button>
       <h2 className="text-lg font-black">청구·수금</h2>
       <p className="text-sm font-bold">{jobName}</p>
       {summary && <p className="text-[11px]">상태 {WORKFLOW_LABEL[summary.status]} · 입금 {formatWon(summary.paid)} · 미수 {formatWon(summary.outstanding)}{summary.overpaid > 0 ? ` · 초과 ${formatWon(summary.overpaid)}` : ''}{summary.overdue ? ' · 입금 예정일 경과' : ''}</p>}
-      <form className="space-y-1 rounded-xl border border-[#E2E8F0] bg-white p-2" onSubmit={(event: FormEvent) => { event.preventDefault(); void post({ action: 'invoice', amount: Number(amount) || 0, billedOn, dueOn, memo }); }}>
+      <form className="space-y-1 rounded-xl border border-[#E2E8F0] bg-white p-2" onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        void (async () => {
+          const send = (correctionReason: string) => fetch('/api/admin/billing', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jobId, action: 'invoice', amount: Number(amount) || 0, billedOn, dueOn, memo, correctionReason }),
+          });
+          let response = await send('');
+          let data = await response.json();
+          if (!response.ok && String(data.error ?? '').includes('청구금액')) {
+            const reason = window.prompt('청구금액 변경 사유');
+            if (reason && reason.trim().length >= 2) {
+              response = await send(reason.trim());
+              data = await response.json();
+            }
+          }
+          setMessage(response.ok ? '저장했습니다.' : (data.error ?? '저장하지 못했습니다.'));
+          if (response.ok) {
+            await load();
+            onChanged();
+          }
+        })();
+      }}>
         <input aria-label="청구금액" inputMode="numeric" placeholder="청구금액" value={amount} onChange={(event) => setAmount(event.target.value)} className={`${inputClass} w-full`} />
         <input aria-label="청구일" type="date" value={billedOn} onChange={(event) => setBilledOn(event.target.value)} className={`${inputClass} w-full`} />
         <input aria-label="입금 예정일" type="date" min={billedOn || undefined} value={dueOn} onChange={(event) => setDueOn(event.target.value)} className={`${inputClass} w-full`} />
         <input aria-label="청구 메모" placeholder="청구 메모" value={memo} onChange={(event) => setMemo(event.target.value)} className={`${inputClass} w-full`} />
         <button type="submit" className="h-8 rounded-full bg-[#15803D] px-3 text-xs font-black text-white">청구 저장</button>
       </form>
-      <form className="space-y-1 rounded-xl border border-[#E2E8F0] bg-white p-2" onSubmit={(event: FormEvent) => { event.preventDefault(); void post({ action: 'payment', paidOn, amount: Number(paidAmount) || 0, memo: paidMemo }); }}>
+      <form className="space-y-1 rounded-xl border border-[#E2E8F0] bg-white p-2" onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        if (paying) return;
+        setPaying(true);
+        void post({ action: 'payment', paidOn, amount: Number(paidAmount) || 0, memo: paidMemo }).finally(() => setPaying(false));
+      }}>
         <input aria-label="실제 입금일" type="date" value={paidOn} onChange={(event) => setPaidOn(event.target.value)} className={`${inputClass} w-full`} />
         <input aria-label="실제 입금액" inputMode="numeric" placeholder="실제 입금액" value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} className={`${inputClass} w-full`} />
         <input aria-label="입금 메모" placeholder="입금 메모" value={paidMemo} onChange={(event) => setPaidMemo(event.target.value)} className={`${inputClass} w-full`} />
-        <button type="submit" className="h-8 rounded-full border px-3 text-xs font-bold">입금 추가</button>
+        <button type="submit" disabled={paying} className="h-8 rounded-full border px-3 text-xs font-bold disabled:opacity-60">{paying ? '처리 중' : '입금 추가'}</button>
       </form>
       <ul className="space-y-1">
         {payments.map((payment) => (
           <li key={payment.id} className="flex items-center justify-between gap-2 text-[11px]">
-            <span>{payment.paidOn} · {formatWon(payment.amount)}{payment.memo ? ` · ${payment.memo}` : ''}</span>
-            <button type="button" className="font-bold text-[#B91C1C]" onClick={() => void post({ action: 'delete-payment', paymentId: payment.id })}>삭제</button>
+            <span>{payment.paidOn} · {formatWon(payment.amount)}{payment.memo ? ` · ${payment.memo}` : ''}{payment.cancelledAt ? ` · 취소${payment.cancelReason ? ` (${payment.cancelReason})` : ''}` : ''}</span>
+            {payment.cancelledAt ? <span className="font-bold text-[#64748B]">취소됨</span> : <button type="button" className="font-bold text-[#B91C1C]" onClick={() => {
+              const reason = window.prompt('입금취소 사유');
+              if (!reason || reason.trim().length < 2) return;
+              void post({ action: 'delete-payment', paymentId: payment.id, reason: reason.trim() });
+            }}>취소</button>}
           </li>
         ))}
         {payments.length === 0 && <li className="text-[11px] text-[#64748B]">입금 기록이 없으면 수금 완료로 바뀌지 않습니다.</li>}
@@ -478,7 +697,7 @@ function PhotoSheetView({ jobId, onBack }: { jobId: string; onBack: () => void }
   const selected = items.map((item) => ({ ...item, photo: photos.find((photo) => photo.id === item.photoId) })).filter((item) => item.photo);
 
   return (
-    <div className="space-y-2">
+    <div className="fixed inset-0 z-40 overflow-auto bg-[#F4F6F8] p-3 lg:left-56">
       <div className="no-print flex flex-wrap items-center gap-2">
         <button type="button" onClick={onBack} className="text-xs font-bold text-[#15803D]">목록</button>
         <button type="button" onClick={() => void save()} className="rounded-full border px-2 py-1 text-[11px] font-bold">대지 저장</button>

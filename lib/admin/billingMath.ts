@@ -25,6 +25,8 @@ export interface WorkflowInput {
   hasInvoice: boolean;
   invoiceAmount: number;
   payments: number[];
+  /** 확정 정산 합계. 확정 전이면 0입니다. */
+  settlementTotal: number;
 }
 
 export function lineAmount(quantity: number, unitPrice: number): number {
@@ -47,13 +49,18 @@ export function paidTotal(payments: number[]): number {
   return payments.reduce((sum, amount) => sum + amount, 0);
 }
 
-/** 입금 기록이 없으면 청구액과 관계없이 수금 완료가 되지 않습니다. */
+/** 수금 완료는 확정 정산, 미청구 0원, 청구 후 미수 0원, 금액이 있는 입금이 모두 있을 때만입니다. */
 export function deriveWorkflow(input: WorkflowInput): WorkflowStatus {
   if (!input.confirmed) return 'settlement_pending';
+  const validPayments = input.payments.filter((amount) => amount > 0);
+  const paid = paidTotal(validPayments);
+  const unbilled = unbilledAmount(true, input.settlementTotal, input.hasInvoice, input.invoiceAmount);
+  const outstanding = billedOutstanding(input.hasInvoice, input.invoiceAmount, paid);
+  if (unbilled === 0 && outstanding === 0 && validPayments.length > 0) return 'collected';
   if (!input.hasInvoice) return 'invoice_pending';
-  if (input.payments.length === 0) return 'payment_pending';
-  if (paidTotal(input.payments) < input.invoiceAmount) return 'partial';
-  return 'collected';
+  if (validPayments.length === 0) return 'payment_pending';
+  if (paid < input.invoiceAmount) return 'partial';
+  return 'invoice_pending';
 }
 
 export function unbilledAmount(confirmed: boolean, settlementTotal: number, hasInvoice: boolean, invoiceAmount: number): number {
@@ -80,4 +87,14 @@ export function isOverdue(dueOn: string, today: string, status: WorkflowStatus):
 
 export function formatWon(amount: number): string {
   return `${new Intl.NumberFormat('ko-KR').format(amount)}원`;
+}
+
+/** 미청구가 남아 있으면 청구분을 모두 입금해도 총 미회수금액에 포함합니다. 현장별로 0원 미만은 만들지 않습니다. */
+export function uncollectedAmount(_status: WorkflowStatus, unbilled: number, billedOutstandingAmount: number): number {
+  return Math.max(0, unbilled) + Math.max(0, billedOutstandingAmount);
+}
+
+export function displayWorkflow(status: WorkflowStatus, overdue: boolean): string {
+  if (overdue && (status === 'payment_pending' || status === 'partial')) return '입금 지연';
+  return WORKFLOW_LABEL[status];
 }

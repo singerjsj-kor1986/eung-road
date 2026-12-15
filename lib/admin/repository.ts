@@ -40,6 +40,9 @@ interface FieldJobRow {
   updated_by_staff_id?: string | null;
   created_by_name?: string | null;
   updated_by_name?: string | null;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
+  deleted_by_name?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -116,6 +119,9 @@ function rowToJob(row: FieldJobRow): FieldJob {
     updatedByStaffId: typeof row.updated_by_staff_id === 'string' ? row.updated_by_staff_id : null,
     createdByName: row.created_by_name?.trim() || null,
     updatedByName: row.updated_by_name?.trim() || null,
+    deletedAt: row.deleted_at ?? null,
+    deleteReason: row.delete_reason ?? null,
+    deletedByName: row.deleted_by_name ?? null,
   };
 }
 
@@ -225,6 +231,9 @@ async function supabaseRest(path: string, init: RequestInit = {}): Promise<Respo
     }
     if (body.includes('42703') || body.includes('23514')) {
       throw new Error(PERIOD_SQL_HINT);
+    }
+    if (body.includes('reopen_blocked')) {
+      throw new Error('시공완료된 현장은 현장 수정으로 완료취소할 수 없습니다. 완료취소를 사용하세요. 청구나 입금이 있으면 완료취소할 수 없습니다.');
     }
     throw new Error('현장 정보를 저장하지 못했습니다.');
   }
@@ -390,7 +399,24 @@ export async function listFieldJobs(): Promise<FieldJob[]> {
     headers: { Accept: 'application/json' },
   });
   const rows = (await response.json()) as FieldJobRow[];
-  return rows.map(rowToJob).sort(compareJobs);
+  return rows.map(rowToJob).filter((job) => !job.deletedAt).sort(compareJobs);
+}
+
+export async function listDeletedFieldJobs(): Promise<FieldJob[]> {
+  if (!isFieldDatabaseConfigured()) return [];
+  const base = process.env.SUPABASE_URL?.replace(/\/$/, '');
+  const key = getSupabaseServerKey();
+  const response = await fetch(`${base}/rest/v1/field_jobs?deleted_at=not.is.null&select=*&order=deleted_at.desc`, {
+    cache: 'no-store',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' },
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    if (body.includes('42703') || body.includes('deleted_at')) return [];
+    throw new Error('삭제된 현장 목록을 불러오지 못했습니다.');
+  }
+  const rows = (await response.json()) as FieldJobRow[];
+  return rows.map(rowToJob);
 }
 
 export async function createFieldJob(input: FieldJobInput, author: JobAuthor | string | null = null): Promise<JobSaveResult> {
@@ -431,9 +457,33 @@ function normalizeAuthor(author: JobAuthor | string | null): JobAuthor {
   return { staffId: author.staffId, name: author.name?.trim() || null };
 }
 
+export async function assertJobMutable(id: string): Promise<{ status: string | null; completedAt: string | null }> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('현장 식별자가 올바르지 않습니다.');
+  const base = process.env.SUPABASE_URL?.replace(/\/$/, '');
+  const key = getSupabaseServerKey();
+  if (!base || !key) throw new Error('데이터베이스가 연결되지 않았습니다.');
+  const response = await fetch(`${base}/rest/v1/field_jobs?id=eq.${id}&select=id,deleted_at,status,completed_at`, {
+    cache: 'no-store',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' },
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    if (body.includes('42703') || body.includes('deleted_at')) return { status: null, completedAt: null };
+    throw new Error('현장을 확인하지 못했습니다.');
+  }
+  const rows = (await response.json()) as Array<{ id: string; deleted_at?: string | null; status?: string | null; completed_at?: string | null }>;
+  if (!rows[0]) throw new Error('현장을 찾지 못했습니다.');
+  if (rows[0].deleted_at) throw new Error('삭제된 현장은 수정할 수 없습니다. 대표가 복구한 뒤에 변경하세요.');
+  return { status: rows[0].status ?? null, completedAt: rows[0].completed_at ?? null };
+}
+
 export async function updateFieldJob(id: string, input: FieldJobInput, author: JobAuthor | string | null = null): Promise<JobSaveResult> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) {
     throw new Error('현장 식별자가 올바르지 않습니다.');
+  }
+  const current = await assertJobMutable(id);
+  if (current.status === 'closed' && input.status !== 'closed') {
+    throw new Error('시공완료된 현장은 현장 수정으로 완료취소할 수 없습니다. 완료취소를 사용하세요. 청구나 입금이 있으면 완료취소할 수 없습니다.');
   }
   const actor = normalizeAuthor(author);
   const ready = await supportsWorkOrder();
@@ -448,10 +498,11 @@ export async function updateFieldJob(id: string, input: FieldJobInput, author: J
   const previous = (await listFieldJobs()).find((job) => job.id === id);
   const base = ready ? withSchedule(input, Math.max(input.workOrder, 1)) : inputToRow(input);
   const withExtras = jobRow(base, input, periodReady, itemsReady, locationReady);
-  if (input.status === 'closed') {
-    withExtras.completed_at = previous?.status === 'closed' && previous.completedAt
-      ? previous.completedAt
-      : new Date().toISOString();
+  if (current.status === 'closed') {
+    withExtras.status = 'closed';
+    withExtras.completed_at = current.completedAt;
+  } else if (input.status === 'closed') {
+    withExtras.completed_at = new Date().toISOString();
   }
   const response = await supabaseRest(`field_jobs?id=eq.${id}`, {
     method: 'PATCH',
@@ -476,6 +527,7 @@ export async function updateFieldJob(id: string, input: FieldJobInput, author: J
 
 export async function moveWorkOrder(id: string, direction: 'up' | 'down'): Promise<JobSaveResult> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('현장 식별자가 올바르지 않습니다.');
+  await assertJobMutable(id);
   if (!(await supportsWorkOrder())) throw new Error(ORDER_SQL_HINT);
   const jobs = await listFieldJobs();
   const job = jobs.find((item) => item.id === id);
@@ -489,9 +541,6 @@ export async function moveWorkOrder(id: string, direction: 'up' | 'down'): Promi
   return { job: { ...job, workOrder: neighbor.workOrder }, warnings: [] };
 }
 
-export async function deleteFieldJob(id: string): Promise<void> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) {
-    throw new Error('현장 식별자가 올바르지 않습니다.');
-  }
-  await supabaseRest(`field_jobs?id=eq.${id}`, { method: 'DELETE' });
+export async function deleteFieldJob(_id: string): Promise<void> {
+  throw new Error('현장은 영구 삭제하지 않습니다. 대표의 논리 삭제를 사용하세요.');
 }

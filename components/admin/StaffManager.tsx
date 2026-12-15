@@ -126,7 +126,11 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
   };
 
   const setActive = async (item: StaffAccount, active: boolean) => {
-    const message = active ? `${item.displayName} 계정을 다시 사용할까요?` : `${item.displayName} 계정을 중지하고 로그인 세션을 끊을까요?`;
+    const message = item.status === 'pending'
+      ? `${item.displayName} 계정에 권한을 부여하면 로그인할 수 있습니다. 진행할까요?`
+      : active
+        ? `${item.displayName} 계정을 다시 사용할까요?`
+        : `${item.displayName} 계정을 중지하고 로그인 세션을 끊을까요?`;
     if (!window.confirm(message)) return;
     setError('');
     const response = await fetch(`/api/admin/staff/${item.id}`, {
@@ -145,7 +149,7 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-black">직원 계정</h2>
+        <h2 className="text-lg font-black">권한관리</h2>
         {canManage && (
           <button type="button" onClick={() => setCreating((value) => !value)} className="rounded-full border border-white/15 px-3 py-2 text-xs font-bold">계정 등록</button>
         )}
@@ -180,7 +184,38 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
       {error && <p className="text-sm text-[#FDE68A]">{error}</p>}
       {notice && <p className="text-sm text-[#86EFAC]">{notice}</p>}
 
-      <div className="space-y-3">
+      <div className="admin-scroll hidden rounded-xl border border-[#E2E8F0] bg-white lg:block">
+        <table className="admin-table">
+          <thead>
+            <tr>
+              <th>이름</th>
+              <th>아이디</th>
+              <th>직무</th>
+              <th>권한</th>
+              <th>사용 상태</th>
+              {canManage && <th>관리</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {staff.map((item) => (
+              <tr key={item.id}>
+                <td className="font-bold">{item.displayName}</td>
+                <td>{item.accountId}</td>
+                <td>{DUTY_LABEL[item.accessLevel]}</td>
+                <td>{item.accessLevel === 'admin' ? '관리자' : '직원'}</td>
+                <td>{STATUS_LABEL[item.status]}</td>
+                {canManage && (
+                  <td>
+                    <button type="button" className="mr-1 rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => { setEditingId(item.id); setEditName(item.displayName); setEditAccountId(item.accountId); setEditPassword(''); setEditAccess(item.accessLevel === 'admin' ? 'admin' : 'staff'); }}>수정</button>
+                    <button type="button" className="rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => setActive(item, item.status !== 'active')}>{item.status === 'pending' ? '권한 부여' : item.status === 'disabled' ? '활성화' : '중지'}</button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="space-y-3 lg:hidden">
         {staff.map((item) => (
           <article key={item.id} className="rounded-3xl border border-white/10 bg-[#020617] p-4">
             {canManage && editingId === item.id ? (
@@ -239,7 +274,9 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
                   >
                     수정
                   </button>
-                  {item.status === 'disabled' ? (
+                  {item.status === 'pending' ? (
+                    <button type="button" onClick={() => setActive(item, true)} className="rounded-xl border border-white/15 px-3 py-2 text-xs font-bold">권한 부여</button>
+                  ) : item.status === 'disabled' ? (
                     <button type="button" onClick={() => setActive(item, true)} className="rounded-xl border border-white/15 px-3 py-2 text-xs font-bold">다시 활성화</button>
                   ) : (
                     <button type="button" onClick={() => setActive(item, false)} className="rounded-xl border border-[#FDE68A]/40 px-3 py-2 text-xs font-bold text-[#FDE68A]">비활성화</button>

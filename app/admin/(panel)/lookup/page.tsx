@@ -1,4 +1,5 @@
 import JobLookup from '@/components/admin/JobLookup';
+import { resolveAdminActor } from '@/lib/admin/http';
 
 export default async function AdminLookupPage({
   searchParams,
@@ -7,8 +8,10 @@ export default async function AdminLookupPage({
 }) {
   const params = await searchParams;
   const page = Number(params.page ?? '1');
+  const auth = await resolveAdminActor();
   return (
     <JobLookup
+      canDelete={auth.actor?.role === 'owner'}
       date={params.date ?? ''}
       filter={params.filter ?? (params.date ? 'date' : 'all')}
       query={params.q ?? ''}

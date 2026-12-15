@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { WeatherIcon } from '@/components/weather/WeatherIcon';
 import { coversDate } from '@/lib/admin/jobPeriod';
 import { FieldJob } from '@/lib/admin/types';
+import { workItemLabel } from '@/lib/admin/workItems';
+import { SCHEDULE_STATUS_META } from '@/lib/schedule/types';
 import { buildMonthCalendarCells, extractSiGunGu, getKoreaTodayKey, parseDateKey } from '@/lib/schedule/utils';
 import { DEFAULT_WEATHER_REGION, DailyWeather, PublicWeatherResponse } from '@/lib/weather/types';
 
@@ -30,6 +32,7 @@ export default function AdminScheduleCalendar({ initialMonth }: { initialMonth: 
   const [jobs, setJobs] = useState<FieldJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [weather, setWeather] = useState<PublicWeatherResponse | null>(null);
+  const [selectedDate, setSelectedDate] = useState(todayKey);
 
   useEffect(() => {
     let active = true;
@@ -118,6 +121,10 @@ export default function AdminScheduleCalendar({ initialMonth }: { initialMonth: 
   };
 
   const openDate = (dateKey: string) => {
+    if (window.matchMedia('(min-width: 1024px)').matches) {
+      setSelectedDate(dateKey);
+      return;
+    }
     const params = new URLSearchParams({
       date: dateKey,
       filter: 'date',
@@ -127,7 +134,10 @@ export default function AdminScheduleCalendar({ initialMonth }: { initialMonth: 
     router.push(`/admin/lookup?${params.toString()}`);
   };
 
+  const selectedJobs = jobs.filter((job) => coversDate(job.workDate, job.endDate, job.excludedDates, selectedDate));
+
   return (
+    <div className="lg:grid lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.7fr)] lg:items-start lg:gap-4">
     <section className="rounded-3xl border border-[#E2E8F0] bg-white p-3 shadow-sm">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xl font-black tracking-tight text-[#172B42]">{parsed.year}년 {parsed.month}월</h2>
@@ -195,5 +205,23 @@ export default function AdminScheduleCalendar({ initialMonth }: { initialMonth: 
         })}
       </div>
     </section>
+    <aside className="mt-3 hidden rounded-3xl border border-[#E2E8F0] bg-white p-3 lg:block">
+      <h3 className="text-sm font-black">{selectedDate} 현장</h3>
+      <ul className="mt-2 space-y-2">
+        {selectedJobs.map((job) => {
+          const items = (job.workItems?.length ? job.workItems : [job.method]).map((id) => workItemLabel(id)).join(', ');
+          return (
+            <li key={job.id} className="border-b border-[#E2E8F0] pb-2 text-xs">
+              <p className="font-black">{job.siteName}</p>
+              <p className="text-[#475569]">{job.region} · {job.startTime || '시간 미정'} · {items}</p>
+              <p>{SCHEDULE_STATUS_META[job.status].label}</p>
+            </li>
+          );
+        })}
+        {selectedJobs.length === 0 && <li className="text-xs text-[#64748B]">이 날짜의 현장이 없습니다.</li>}
+      </ul>
+      <button type="button" className="mt-2 text-xs font-bold text-[#15803D]" onClick={() => router.push(`/admin/lookup?date=${selectedDate}&filter=date&page=1&month=${monthKey(parsed.year, parsed.month)}`)}>현장조회로 이동</button>
+    </aside>
+    </div>
   );
 }

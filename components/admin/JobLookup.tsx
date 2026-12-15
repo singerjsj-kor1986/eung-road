@@ -79,6 +79,7 @@ export default function JobLookup({
   saved,
   from,
   to,
+  canDelete = false,
 }: {
   date: string;
   filter: string;
@@ -88,6 +89,7 @@ export default function JobLookup({
   saved: boolean;
   from: string;
   to: string;
+  canDelete?: boolean;
 }) {
   const router = useRouter();
   const today = useMemo(() => getKoreaTodayKey(), []);
@@ -220,14 +222,39 @@ export default function JobLookup({
   };
 
   const remove = async (job: FieldJob) => {
-    if (!window.confirm(`${job.siteName} 현장을 삭제할까요?`)) return;
-    const response = await fetch(`/api/admin/jobs/${job.id}`, { method: 'DELETE' });
+    const reason = window.prompt(`${job.siteName} 현장을 목록에서 제외합니다. 삭제 사유를 입력하세요.`);
+    if (!reason || reason.trim().length < 2) return;
+    const siteName = window.prompt('확인을 위해 현장명을 그대로 입력하세요.', job.siteName);
+    if (siteName == null) return;
+    let voidSettlement = false;
+    const response = await fetch(`/api/admin/jobs/${job.id}/lifecycle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', reason: reason.trim(), siteName: siteName.trim(), voidSettlement }),
+    });
     const data = await response.json();
-    if (!response.ok) {
+    if (!response.ok && String(data.error ?? '').includes('확정 정산')) {
+      voidSettlement = window.confirm('확정 정산이 있습니다. 정산을 취소하고 삭제 이력을 남긴 뒤 목록에서 제외할까요? 사진과 대금 기록은 지우지 않습니다.');
+      if (!voidSettlement) {
+        setMessage(data.error);
+        return;
+      }
+      const retry = await fetch(`/api/admin/jobs/${job.id}/lifecycle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', reason: reason.trim(), siteName: siteName.trim(), voidSettlement: true }),
+      });
+      const retryData = await retry.json();
+      if (!retry.ok) {
+        setMessage(retryData.error ?? '삭제하지 못했습니다.');
+        return;
+      }
+    } else if (!response.ok) {
       setMessage(data.error ?? '삭제하지 못했습니다.');
       return;
     }
-    setMessage('현장을 삭제했습니다.');
+    setMessage('현장을 목록에서 제외했습니다. 사진과 기록은 남아 있습니다.');
+    setOpenId(null);
     await reload();
   };
 
@@ -357,7 +384,49 @@ export default function JobLookup({
       {loading ? <p className="text-sm text-[#64748B]">불러오는 중...</p> : visible.length === 0 ? (
         <p className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-4 text-center text-sm text-[#64748B]">조건에 맞는 현장이 없습니다.</p>
       ) : (
-        <ul className="space-y-2">
+        <>
+        <div className="admin-scroll hidden rounded-xl border border-[#E2E8F0] bg-white lg:block">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>시공기간</th>
+                <th>현장명</th>
+                <th>업체명</th>
+                <th>지역</th>
+                <th>시공항목</th>
+                <th>시작시간</th>
+                <th>진행상태</th>
+                <th>관리</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((job) => {
+                const status = SCHEDULE_STATUS_META[job.status];
+                return (
+                  <tr key={job.id}>
+                    <td>{periodLabel(job)}</td>
+                    <td className="font-bold">{job.siteName}</td>
+                    <td>{job.clientName || '-'}</td>
+                    <td>{job.region}</td>
+                    <td>{itemLabel(job)}</td>
+                    <td>{job.startTime || '미정'}</td>
+                    <td>{status.label}</td>
+                    <td>
+                      <div className="flex gap-1">
+                        <button type="button" onClick={() => setOpenId(openId === job.id ? null : job.id)} className="rounded border border-[#E2E8F0] px-1.5 py-1 text-[11px] font-bold">상세</button>
+                        <button type="button" onClick={() => edit(job)} className="rounded border border-[#E2E8F0] px-1.5 py-1 text-[11px] font-bold">수정</button>
+                        <button type="button" onClick={() => router.push(`/admin/photos?job=${job.id}`)} className="rounded border border-[#E2E8F0] px-1.5 py-1 text-[11px] font-bold">사진</button>
+                        <button type="button" onClick={() => void complete(job)} className="rounded border border-[#15803D] px-1.5 py-1 text-[11px] font-bold text-[#15803D]">시공완료</button>
+                        {canDelete && <button type="button" onClick={() => void remove(job)} className="rounded border border-[#FECACA] px-1.5 py-1 text-[11px] font-bold text-[#B91C1C]">삭제</button>}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <ul className="space-y-2 lg:hidden">
           {visible.map((job) => {
             const open = openId === job.id;
             const status = SCHEDULE_STATUS_META[job.status];
@@ -378,11 +447,12 @@ export default function JobLookup({
                     <p className="truncate text-[11px] leading-tight text-[#64748B]">{itemLabel(job)} · {job.startTime || '시간 미정'} · {status.label}</p>
                   </div>
                 </div>
-                <div className="mt-1 flex flex-nowrap items-center gap-1">
-                  <button type="button" onClick={() => setOpenId(open ? null : job.id)} className="inline-flex h-8 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-2 text-[11px] font-bold text-[#172B42]"><Icon name="detail" />{open ? '닫기' : '상세'}</button>
-                  <button type="button" onClick={() => edit(job)} className="inline-flex h-8 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-2 text-[11px] font-bold text-[#172B42]"><Icon name="edit" />수정</button>
-                  <button type="button" onClick={() => router.push(`/admin/photos?job=${job.id}`)} className="inline-flex h-8 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-2 text-[11px] font-bold text-[#172B42]"><Icon name="photo" />사진</button>
-                  <button type="button" onClick={() => void complete(job)} className="inline-flex h-8 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#15803D] px-2 text-[11px] font-bold text-[#15803D]"><Icon name="done" />시공완료</button>
+                <div className="mt-1 flex flex-nowrap items-center gap-1 overflow-x-auto">
+                  <button type="button" onClick={() => setOpenId(open ? null : job.id)} className="field-action inline-flex h-11 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-3 text-sm font-bold text-[#172B42]"><Icon name="detail" />{open ? '닫기' : '상세'}</button>
+                  <button type="button" onClick={() => edit(job)} className="field-action inline-flex h-11 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-3 text-sm font-bold text-[#172B42]"><Icon name="edit" />수정</button>
+                  <button type="button" onClick={() => router.push(`/admin/photos?job=${job.id}`)} className="field-action inline-flex h-11 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#E2E8F0] px-3 text-sm font-bold text-[#172B42]"><Icon name="photo" />사진</button>
+                  {job.contactPhone && <a href={`tel:${job.contactPhone.replace(/[^\d+]/g, '')}`} className="field-action inline-flex h-11 shrink-0 items-center whitespace-nowrap rounded-full border border-[#15803D] px-3 text-sm font-bold text-[#15803D]">전화</a>}
+                  <button type="button" onClick={() => void complete(job)} className="field-action inline-flex h-11 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-[#15803D] px-3 text-sm font-bold text-[#15803D]"><Icon name="done" />시공완료</button>
                 </div>
                 {open && (
                   <div className="mt-2 space-y-2 border-t border-[#E2E8F0] pt-2 text-sm text-[#172B42]">
@@ -400,11 +470,11 @@ export default function JobLookup({
                     </p>
                     <JobWeather point={weatherByKey[`${weatherDate}|${job.region.trim()}`]} />
                     <div className="flex flex-wrap gap-2">
-                      {openUrl && <a href={openUrl} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[11px] font-bold">지도 열기</a>}
-                      {directionsUrl && <a href={directionsUrl} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[11px] font-bold">길찾기</a>}
+                      {openUrl && <a href={openUrl} target="_blank" rel="noopener noreferrer" className="field-action inline-flex h-11 items-center rounded-lg border border-[#E2E8F0] px-3 text-sm font-bold">지도 열기</a>}
+                      {directionsUrl && <a href={directionsUrl} target="_blank" rel="noopener noreferrer" className="field-action inline-flex h-11 items-center rounded-lg border border-[#E2E8F0] px-3 text-sm font-bold">길찾기</a>}
                       <button type="button" disabled={index <= 0} onClick={() => void move(job, 'up')} className="rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[11px] font-bold disabled:opacity-30">위로</button>
                       <button type="button" disabled={index === siblings.length - 1} onClick={() => void move(job, 'down')} className="rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[11px] font-bold disabled:opacity-30">아래로</button>
-                      <button type="button" onClick={() => void remove(job)} className="rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-[11px] font-bold text-[#B91C1C]">삭제</button>
+                      {canDelete && <button type="button" onClick={() => void remove(job)} className="rounded-lg border border-[#FECACA] px-2.5 py-2 text-[11px] font-bold text-[#B91C1C]">삭제</button>}
                     </div>
                   </div>
                 )}
@@ -412,6 +482,21 @@ export default function JobLookup({
             );
           })}
         </ul>
+        </>
+      )}
+      {openId && visible.some((job) => job.id === openId) && (
+        <aside className="hidden rounded-xl border border-[#E2E8F0] bg-white p-3 text-sm lg:block">
+          {visible.filter((job) => job.id === openId).map((job) => (
+            <div key={job.id} className="space-y-1">
+              <p className="font-black">{job.siteName}</p>
+              <p>{job.clientName || '업체 없음'} · {job.contactPhone || '연락처 없음'}</p>
+              <p>{job.addressDetail || '주소 없음'} {job.locationNote}</p>
+              <p>{periodLabel(job)} · {job.startTime || '시간 미정'} · {SCHEDULE_STATUS_META[job.status].label}</p>
+              <p>{itemLabel(job)}</p>
+              {job.internalMemo && <p className="whitespace-pre-wrap">{job.internalMemo}</p>}
+            </div>
+          ))}
+        </aside>
       )}
       {pageCount > 1 && (
         <div className="flex items-center justify-between text-sm font-bold text-[#172B42]">

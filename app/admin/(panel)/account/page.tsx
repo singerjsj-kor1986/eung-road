@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import AccountManager from '@/components/admin/AccountManager';
+import InviteCodes from '@/components/admin/InviteCodes';
 import StaffManager from '@/components/admin/StaffManager';
 import { resolveAdminActor } from '@/lib/admin/http';
 
@@ -11,8 +12,9 @@ export default async function AccountPage() {
   if (auth.actor.role === 'employee') redirect('/admin/password');
   return (
     <div className="space-y-8">
-      <AccountManager role={auth.actor.role} accountId={auth.actor.accountId ?? ''} />
+      {auth.actor.role === 'owner' && <InviteCodes />}
       <StaffManager canManage={auth.actor.role === 'owner'} />
+      <AccountManager role={auth.actor.role} accountId={auth.actor.accountId ?? ''} />
     </div>
   );
 }

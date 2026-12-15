@@ -11,6 +11,7 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [remember, setRemember] = useState(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -19,7 +20,7 @@ export default function AdminLoginPage() {
     const response = await fetch('/api/admin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ loginId, password }),
+      body: JSON.stringify({ loginId, password, remember }),
     });
     const data = await response.json();
     setPending(false);
@@ -61,11 +62,18 @@ export default function AdminLoginPage() {
             required
           />
         </label>
+        <label className="mt-3 flex min-h-11 items-center gap-2 text-sm font-bold text-[#475569]">
+          <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+          이 기기에 로그인 유지
+        </label>
+        <p className="mt-1 text-[11px] leading-relaxed text-[#64748B]">개인 기기에서만 선택하세요. 대표와 경리는 7일, 직원과 일용직은 30일까지 유지됩니다.</p>
         {error && <p className="mt-3 text-sm font-bold text-[#92400E]">{error}</p>}
-        <button type="submit" disabled={pending} className="mt-4 w-full rounded-full bg-[#15803D] py-3 text-sm font-black text-white disabled:opacity-60">
-          {pending ? '확인 중...' : '로그인'}
+        <button type="submit" disabled={pending} className="mt-4 h-12 w-full rounded-full bg-[#15803D] text-sm font-black text-white disabled:opacity-60">
+          {pending ? '처리 중' : '로그인'}
         </button>
-        <Link href="/admin/recover" className="mt-3 block text-center text-xs font-bold text-[#475569]">대표 계정 복구</Link>
+        {error && !pending && <button type="submit" className="mt-2 h-11 w-full rounded-full border text-sm font-bold">다시 시도</button>}
+        <Link href="/admin/signup" className="mt-3 block min-h-11 text-center text-sm font-bold leading-[44px] text-[#15803D]">회원가입</Link>
+        <Link href="/admin/recover" className="mt-1 block text-center text-xs font-bold text-[#475569]">대표 계정 복구</Link>
       </form>
     </main>
   );
