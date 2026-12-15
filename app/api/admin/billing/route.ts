@@ -104,6 +104,7 @@ export async function POST(request: Request) {
       paymentId?: string;
       correctionReason?: string;
       reason?: string;
+      requestId?: string;
       items?: Array<{ photoId?: string; caption?: string }>;
     };
     const jobId = String(body.jobId ?? '');
@@ -118,7 +119,7 @@ export async function POST(request: Request) {
     } else if (body.action === 'invoice') {
       await saveInvoice(jobId, { ...body, correctionReason: String(body.correctionReason ?? '') }, auth.actor?.name ?? '');
     } else if (body.action === 'payment') {
-      await addPayment(jobId, body);
+      await addPayment(jobId, { ...body, requestId: String(body.requestId ?? '') });
     } else if (body.action === 'delete-payment') {
       await removePayment(jobId, String(body.paymentId ?? ''), {
         reason: String(body.reason ?? ''),

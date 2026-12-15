@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { displayWorkflow, formatWon, lineAmount, summarize, VatMode, WORKFLOW_LABEL, WorkflowStatus } from '@/lib/admin/billingMath';
 import { currentMonthRange, oneYearEnd, recentRange } from '@/lib/admin/jobPeriod';
@@ -529,6 +529,7 @@ function CollectionView({ jobId, today, onBack, onChanged }: { jobId: string; to
   const [summary, setSummary] = useState<BillingJob | null>(null);
   const [message, setMessage] = useState('');
   const [paying, setPaying] = useState(false);
+  const paymentRequest = useRef('');
 
   const load = async () => {
     const response = await fetch(`/api/admin/billing?job=${jobId}`);
@@ -621,9 +622,13 @@ function CollectionView({ jobId, today, onBack, onChanged }: { jobId: string; to
       </form>
       <form className="space-y-1 rounded-xl border border-[#E2E8F0] bg-white p-2" onSubmit={(event: FormEvent) => {
         event.preventDefault();
-        if (paying) return;
+        if (paying || paymentRequest.current) return;
+        paymentRequest.current = crypto.randomUUID();
         setPaying(true);
-        void post({ action: 'payment', paidOn, amount: Number(paidAmount) || 0, memo: paidMemo }).finally(() => setPaying(false));
+        void post({ action: 'payment', paidOn, amount: Number(paidAmount) || 0, memo: paidMemo, requestId: paymentRequest.current }).finally(() => {
+          paymentRequest.current = '';
+          setPaying(false);
+        });
       }}>
         <input aria-label="실제 입금일" type="date" value={paidOn} onChange={(event) => setPaidOn(event.target.value)} className={`${inputClass} w-full`} />
         <input aria-label="실제 입금액" inputMode="numeric" placeholder="실제 입금액" value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} className={`${inputClass} w-full`} />

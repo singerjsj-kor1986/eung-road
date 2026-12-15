@@ -273,7 +273,7 @@ function farthestDistance(row: ShiftRow): number | null {
 
 function toShift(row: ShiftRow, workerName: string, now: Date, includeGps: boolean, sites: { jobId: string; jobLabel: string }[] = []): ShiftView {
   const siteIds = [...new Set([row.job_id, ...sites.map((site) => site.jobId)].filter((id): id is string => Boolean(id)))];
-  const labels = [...new Set([row.job_label, ...sites.map((site) => site.jobLabel)].map((label) => label.trim()).filter(Boolean))];
+  const labels = [...new Set([...row.job_label.split(' · '), ...sites.map((site) => site.jobLabel)].map((label) => label.trim()).filter(Boolean))];
   const elapsed = elapsedMs(row.clock_in_at, row.clock_out_at);
   return {
     id: row.id,
@@ -980,7 +980,7 @@ export async function editShift(id: string, actor: AdminActor, input: {
     clock_out_at: clockOut ? clockOut.toISOString() : null,
     work_date: koreaDateKey(clockIn),
     job_id: job?.id ?? null,
-    job_label: job?.name || row.job_label,
+    job_label: (linked ? linked.map((item) => item?.name ?? '').filter(Boolean).join(' · ') : (job?.name || row.job_label)).slice(0, 80),
     clock_in_distance_m: inDistance,
     clock_out_distance_m: outDistance,
     review_reasons: flags.join(' · '),

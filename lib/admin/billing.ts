@@ -393,35 +393,48 @@ export async function saveInvoice(jobId: string, input: { amount?: unknown; bill
   });
 }
 
-const recentPayments = new Map<string, Promise<void>>();
+const paymentRequests = new Map<string, { promise: Promise<void>; done: boolean }>();
 
-export async function addPayment(jobId: string, input: { paidOn?: string; amount?: unknown; memo?: string }) {
+export async function addPayment(jobId: string, input: { paidOn?: string; amount?: unknown; memo?: string; requestId?: string }) {
   await closedJob(jobId);
   const paidOn = String(input.paidOn ?? '');
   if (!isDateKey(paidOn)) throw new BillingStoreError('실제 입금일을 선택하세요.', 400);
   const amount = won(input.amount, '입금액', false);
   const memo = cleanText(input.memo, 500, '입금 메모');
-  const key = `${jobId}|${paidOn}|${amount}|${memo}`;
-  const previous = recentPayments.get(key) ?? Promise.resolve();
+  const requestId = String(input.requestId ?? '').trim();
+  if (requestId && !/^[0-9a-f-]{36}$/i.test(requestId)) throw new BillingStoreError('입금 요청을 확인하지 못했습니다.', 400);
+  const save = () => commitBilling('add_job_payment', {
+    p_job_id: jobId,
+    p_paid_on: paidOn,
+    p_amount: amount,
+    p_memo: memo,
+  });
+  if (!requestId) {
+    await save();
+    return;
+  }
+  const current = paymentRequests.get(requestId);
+  if (current) {
+    await current.promise.catch(() => undefined);
+    if (paymentRequests.get(requestId)?.done) return;
+  }
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  recentPayments.set(key, previous.catch(() => undefined).then(() => gate));
-  await previous.catch(() => undefined);
+  const slot = { promise: gate, done: false };
+  paymentRequests.set(requestId, slot);
   try {
-    const since = new Date(Date.now() - 30_000).toISOString();
-    const rows = await readPayments(`job_id=eq.${jobId}&paid_on=eq.${paidOn}&amount=eq.${amount}&cancelled_at=is.null&created_at=gte.${encodeURIComponent(since)}&select=memo,created_at`);
-    if (rows.some((row) => row.memo === memo)) return;
-    await commitBilling('add_job_payment', {
-      p_job_id: jobId,
-      p_paid_on: paidOn,
-      p_amount: amount,
-      p_memo: memo,
-    });
+    await save();
+    slot.done = true;
+    setTimeout(() => {
+      if (paymentRequests.get(requestId) === slot) paymentRequests.delete(requestId);
+    }, 2 * 60 * 1000);
+  } catch (error) {
+    if (paymentRequests.get(requestId) === slot) paymentRequests.delete(requestId);
+    throw error;
   } finally {
     release();
-    if (recentPayments.get(key) === gate) recentPayments.delete(key);
   }
 }
 

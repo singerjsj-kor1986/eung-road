@@ -686,18 +686,6 @@ begin
   if v_status is distinct from 'closed' then
     raise exception 'not_billable';
   end if;
-  -- 같은 입금 요청이 짧게 다시 들어오면 한 건만 남깁니다. 금액이나 메모가 다른 입금은 그대로 추가합니다.
-  if exists (
-    select 1 from public.job_payments
-    where job_id = p_job_id
-      and paid_on = p_paid_on
-      and amount = p_amount
-      and memo = left(coalesce(p_memo, ''), 500)
-      and cancelled_at is null
-      and created_at > now() - interval '30 seconds'
-  ) then
-    return;
-  end if;
   insert into public.job_payments (job_id, paid_on, amount, memo)
   values (p_job_id, p_paid_on, p_amount, left(coalesce(p_memo, ''), 500));
 end;
