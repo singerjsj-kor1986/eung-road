@@ -1,151 +1,230 @@
 'use client';
 
-import { Fragment, KeyboardEvent, useEffect, useMemo, useState } from 'react';
+import { KeyboardEvent, useEffect, useMemo, useState } from 'react';
 import { formatWon, lineAmount, settlementMoney, SettlementKind, VatMode } from '@/lib/admin/billingMath';
-import { measuredQuantity, measuredSpec, measureFromSpec, MeasureInput, MeasureMode } from '@/lib/admin/settlementMeasure';
+import {
+  CATALOG,
+  catalogItem,
+  displaySpec,
+  Formula,
+  interpretLine,
+  measuredQuantity,
+  measuredSpec,
+  parseEach,
+  parseLooseSpec,
+  widthChoices,
+} from '@/lib/admin/settlementMeasure';
 
 interface Draft {
-  quickId: string;
-  kind: SettlementKind;
+  category: string;
+  detail: string;
+  customCategory: boolean;
+  customDetail: boolean;
   workItem: string;
+  methodLabel: string;
+  itemLocked: boolean;
   spec: string;
+  specLocked: boolean;
   unit: string;
   quantity: string;
+  quantityLocked: boolean;
   unitPrice: string;
   note: string;
-  measure: MeasureInput | null;
-  symbolDirect: boolean;
+  noteOpen: boolean;
+  kind: SettlementKind;
+  formula: Formula;
+  directArea: boolean;
+  lengthM: string;
+  widthM: string;
+  count: string;
+  eachArea: string;
+  areaText: string;
+  touched: boolean;
 }
 
 interface ItemMemory {
-  widthMm: string;
   widthM: string;
-  heightM: string;
   eachArea: string;
   unit: string;
   unitPrice: string;
 }
 
-const UNITS = ['㎡', 'm', 'EA', '식', 'kg', 'L'];
-const MEMORY_KEY = 'eung-settlement-entry';
-const QUICK: Array<{ id: string; label: string; mode: MeasureMode; name: string }> = [
-  { id: 'white', label: '백색차선', mode: 'lane', name: '백색차선' },
-  { id: 'yellow', label: '황색차선', mode: 'lane', name: '황색차선' },
-  { id: 'cross', label: '횡단보도', mode: 'area', name: '횡단보도' },
-  { id: 'stop', label: '정지선', mode: 'area', name: '정지선' },
-  { id: 'bump', label: '방지턱', mode: 'area', name: '방지턱' },
-  { id: 'guide', label: '유도선', mode: 'area', name: '유도선' },
-  { id: 'symbol', label: '문자·기호', mode: 'symbol', name: '문자·기호' },
-  { id: 'custom', label: '직접 입력', mode: 'direct', name: '' },
-  { id: 'lump', label: '일괄 계약', mode: 'lump', name: '일괄 계약금액' },
-];
-
-const emptyMeasure = (mode: MeasureMode, memory?: ItemMemory, widthMm = '', eachArea = ''): MeasureInput => ({
-  mode,
-  lengthM: '',
-  widthMm: memory?.widthMm || widthMm,
-  widthM: memory?.widthM || '',
-  heightM: memory?.heightM || '',
-  count: '1',
-  eachArea: memory?.eachArea || eachArea,
-  directArea: '',
-});
-
-const emptyLine = (): Draft => ({
-  quickId: '',
-  kind: 'billable',
-  workItem: '',
-  spec: '',
-  unit: '㎡',
-  quantity: '',
-  unitPrice: '',
-  note: '',
-  measure: null,
-  symbolDirect: false,
-});
-
-function quickIdFor(workItem: string) {
-  return QUICK.find((item) => item.name && workItem.endsWith(item.name))?.id ?? '';
+interface MemoryFile {
+  unitPrice: string;
+  categories: string[];
+  details: Record<string, string[]>;
+  items: Record<string, ItemMemory>;
 }
 
-function moneyText(value: string) {
-  const digits = value.replace(/,/g, '');
-  if (!digits || digits === '-') return digits;
-  const amount = Number(digits);
-  return Number.isFinite(amount) ? new Intl.NumberFormat('ko-KR').format(amount) : value;
-}
+const MEMORY_KEY = 'eung-settlement-entry-v2';
+const UNITS = ['㎡', '개', '개소'];
+const fieldClass = 'h-10 w-full min-w-0 rounded border border-[#E2E8F0] bg-white px-2 text-sm';
+const compactClass = 'h-9 min-w-0 rounded border border-[#E2E8F0] bg-white px-1.5 text-xs';
 
-function readMemory(): { widthMm: string; unitPrice: string; items: Record<string, ItemMemory> } {
+const emptyMemory = (): MemoryFile => ({ unitPrice: '', categories: [], details: {}, items: {} });
+
+function readMemory(): MemoryFile {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(MEMORY_KEY) ?? '{}') as { widthMm?: string; unitPrice?: string; items?: Record<string, ItemMemory> };
-    return { widthMm: parsed.widthMm ?? '', unitPrice: parsed.unitPrice ?? '', items: parsed.items ?? {} };
+    const parsed = JSON.parse(window.localStorage.getItem(MEMORY_KEY) ?? '{}') as Partial<MemoryFile>;
+    const legacy = JSON.parse(window.localStorage.getItem('eung-settlement-entry') ?? '{}') as { unitPrice?: string };
+    return {
+      unitPrice: parsed.unitPrice || legacy.unitPrice || '',
+      categories: parsed.categories ?? [],
+      details: parsed.details ?? {},
+      items: parsed.items ?? {},
+    };
   } catch {
-    return { widthMm: '', unitPrice: '', items: {} };
+    return emptyMemory();
   }
 }
 
-function withMeasure(line: Draft, measure: MeasureInput, symbolDirect = line.symbolDirect): Draft {
-  const quantity = measuredQuantity(measure, symbolDirect);
+function digits(value: string) {
+  return value.replace(/[^0-9.]/g, '');
+}
+
+function moneyText(value: string) {
+  const amount = value.replace(/,/g, '');
+  if (!amount || amount === '-') return amount;
+  const number = Number(amount);
+  return Number.isFinite(number) ? new Intl.NumberFormat('ko-KR').format(number) : value;
+}
+
+function newLine(methodLabel: string, price: string, memory: MemoryFile): Draft {
+  const remembered = memory.items['차선/백색'];
+  return {
+    category: '차선',
+    detail: '백색',
+    customCategory: false,
+    customDetail: false,
+    workItem: '',
+    methodLabel,
+    itemLocked: false,
+    spec: '',
+    specLocked: false,
+    unit: remembered?.unit || '㎡',
+    quantity: '',
+    quantityLocked: false,
+    unitPrice: remembered?.unitPrice || price,
+    note: '',
+    noteOpen: false,
+    kind: 'billable',
+    formula: 'lane',
+    directArea: false,
+    lengthM: '',
+    widthM: remembered?.widthM || '0.15',
+    count: '1',
+    eachArea: '',
+    areaText: '',
+    touched: false,
+  };
+}
+
+function fromStored(line: { kind?: SettlementKind; workItem: string; spec: string; unit: string; quantity: number; unitPrice: number; note?: string }, method: string, categories: string[]): Draft {
+  const read = interpretLine(line.workItem, line.spec ?? '', method, categories);
+  return {
+    ...read,
+    customCategory: false,
+    customDetail: false,
+    workItem: line.workItem,
+    methodLabel: method,
+    itemLocked: true,
+    spec: line.spec ?? '',
+    specLocked: true,
+    unit: line.unit || '㎡',
+    quantity: String(line.quantity),
+    quantityLocked: true,
+    unitPrice: String(line.unitPrice),
+    note: line.note ?? '',
+    noteOpen: false,
+    kind: line.kind === 'reference' || line.kind === 'lump' ? line.kind : 'billable',
+    count: read.count || (read.formula === 'count' ? String(line.quantity) : ''),
+    touched: true,
+  };
+}
+
+function recalculate(line: Draft): Draft {
+  const quantity = measuredQuantity(line);
   return {
     ...line,
-    measure,
-    symbolDirect,
+    touched: true,
+    quantityLocked: false,
+    specLocked: false,
     quantity: quantity === null ? line.quantity : String(quantity),
-    spec: measuredSpec(measure, symbolDirect),
+    spec: measuredSpec(line),
+  };
+}
+
+function categoriesOf(memory: MemoryFile) {
+  return [...CATALOG.map((item) => item.name), ...memory.categories.filter((item) => !CATALOG.some((catalog) => catalog.name === item))];
+}
+
+function detailsOf(category: string, memory: MemoryFile) {
+  const builtin = catalogItem(category)?.details ?? [];
+  return [...builtin, ...(memory.details[category] ?? []).filter((item) => !builtin.includes(item))];
+}
+
+function composeWorkItem(line: Draft) {
+  if (line.itemLocked) return line.workItem;
+  if (line.kind === 'lump') return [line.methodLabel.trim(), '일괄 계약금액'].filter(Boolean).join(' ');
+  return [line.methodLabel.trim(), line.category.trim(), line.detail.trim()].filter(Boolean).join(' ');
+}
+
+function linePayload(line: Draft) {
+  return {
+    kind: line.kind,
+    workItem: composeWorkItem(line),
+    spec: line.specLocked ? line.spec : measuredSpec(line),
+    unit: line.unit,
+    note: line.note,
+    quantity: Number((line.quantityLocked ? line.quantity : String(measuredQuantity(line) ?? line.quantity)).replace(/,/g, '')) || 0,
+    unitPrice: Number(line.unitPrice.replace(/,/g, '')) || 0,
   };
 }
 
 export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: string; onBack: () => void; onChanged: () => void }) {
-  const [lines, setLines] = useState<Draft[]>([emptyLine()]);
+  const [lines, setLines] = useState<Draft[]>([]);
   const [vatMode, setVatMode] = useState<VatMode>('exclusive');
   const [memo, setMemo] = useState('');
   const [adjustment, setAdjustment] = useState('0');
   const [jobName, setJobName] = useState('');
   const [method, setMethod] = useState('');
-  const [widthMm, setWidthMm] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
-  const [memory, setMemory] = useState<Record<string, ItemMemory>>({});
+  const [memory, setMemory] = useState<MemoryFile>(emptyMemory());
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const [needsReason, setNeedsReason] = useState(false);
   const [updatedAt, setUpdatedAt] = useState('');
+  const [menuIndex, setMenuIndex] = useState<number | null>(null);
+  const [mobileIndex, setMobileIndex] = useState<number | null>(null);
+  const [ready, setReady] = useState(false);
+
+  const persist = (next: MemoryFile) => {
+    setMemory(next);
+    try {
+      window.localStorage.setItem(MEMORY_KEY, JSON.stringify(next));
+    } catch {
+      // 브라우저 저장이 거절되어도 이번 화면의 입력은 유지합니다.
+    }
+  };
 
   useEffect(() => {
     const stored = readMemory();
-    setWidthMm(stored.widthMm);
+    setMemory(stored);
     setUnitPrice(stored.unitPrice);
-    setMemory(stored.items);
-  }, []);
-
-  useEffect(() => {
     let active = true;
     fetch(`/api/admin/billing?job=${jobId}`).then((response) => response.json()).then((data) => {
       if (!active) return;
+      const loadedMethod = (data.job?.workMethods ?? []).join(', ');
       setJobName(data.job?.siteName ?? '');
-      setMethod((data.job?.workMethods ?? []).join(', '));
+      setMethod(loadedMethod);
       setVatMode(data.settlement?.vatMode ?? 'exclusive');
       setMemo(data.settlement?.memo ?? '');
       setAdjustment(String(data.settlement?.adjustment ?? 0));
       setUpdatedAt(data.settlement?.updatedAt ?? '');
       setNeedsReason(data.settlement?.state === 'confirmed' || Boolean(data.invoice) || (data.payments ?? []).some((item: { cancelledAt?: string | null }) => !item.cancelledAt));
-      if (data.settlement?.lines?.length) {
-        setLines(data.settlement.lines.map((line: { kind?: SettlementKind; workItem: string; spec: string; unit: string; quantity: number; unitPrice: number; note?: string }) => {
-          const restored = measureFromSpec(line.spec ?? '');
-          return {
-            ...emptyLine(),
-            quickId: quickIdFor(line.workItem),
-            kind: line.kind === 'reference' || line.kind === 'lump' ? line.kind : 'billable',
-            workItem: line.workItem,
-            spec: line.spec,
-            unit: line.unit,
-            quantity: String(line.quantity),
-            unitPrice: String(line.unitPrice),
-            note: line.note ?? '',
-            measure: restored?.measure ?? null,
-            symbolDirect: restored?.symbolDirect ?? false,
-          };
-        }));
-      }
+      const loaded = (data.settlement?.lines ?? []).map((line: { kind?: SettlementKind; workItem: string; spec: string; unit: string; quantity: number; unitPrice: number; note?: string }) => fromStored(line, loadedMethod, stored.categories));
+      setLines(loaded.length ? loaded : [newLine(loadedMethod, stored.unitPrice, stored)]);
+      setReady(true);
     }).catch(() => {
       if (active) setMessage('정산을 불러오지 못했습니다.');
     });
@@ -154,14 +233,6 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
     };
   }, [jobId]);
 
-  const persist = (nextWidth: string, nextPrice: string, items: Record<string, ItemMemory>) => {
-    try {
-      window.localStorage.setItem(MEMORY_KEY, JSON.stringify({ widthMm: nextWidth, unitPrice: nextPrice, items }));
-    } catch {
-      // 이 브라우저에 값을 남기지 못해도 현재 화면의 새 행에는 적용합니다.
-    }
-  };
-
   const priced = useMemo(() => lines.map((line) => ({
     kind: line.kind,
     quantity: Number(line.quantity.replace(/,/g, '')) || 0,
@@ -169,85 +240,104 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
   })), [lines]);
   const money = settlementMoney(priced, vatMode, Number(adjustment.replace(/,/g, '')) || 0);
 
-  const update = (index: number, patch: Partial<Draft>) => {
-    setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...patch } : line));
-  };
-  const updateMeasure = (index: number, patch: Partial<MeasureInput>, symbolDirect?: boolean) => {
+  const update = (index: number, patch: Partial<Draft>, measure = false) => {
     setLines((current) => current.map((line, lineIndex) => {
-      if (lineIndex !== index || !line.measure) return line;
-      return withMeasure(line, { ...line.measure, ...patch }, symbolDirect ?? line.symbolDirect);
+      if (lineIndex !== index) return line;
+      const next = { ...line, ...patch, touched: true };
+      if (patch.category && patch.category !== line.category) {
+        next.formula = catalogItem(patch.category)?.formula ?? 'direct';
+        next.itemLocked = false;
+        next.directArea = false;
+      }
+      if (patch.detail !== undefined && patch.detail !== line.detail) next.itemLocked = false;
+      return measure || patch.formula || patch.directArea !== undefined || patch.kind === 'lump' ? recalculate(next) : next;
     }));
   };
-  const move = (index: number, delta: number) => {
-    setLines((current) => {
-      const next = index + delta;
-      if (next < 0 || next >= current.length) return current;
-      const copy = [...current];
-      const [item] = copy.splice(index, 1);
-      copy.splice(next, 0, item);
-      return copy;
-    });
+
+  const addLine = (kind: SettlementKind = 'billable') => {
+    const line = newLine(method, unitPrice, memory);
+    if (kind === 'lump') {
+      line.kind = 'lump';
+      line.formula = 'lump';
+      line.unit = '식';
+      line.quantity = '1';
+      line.category = '일괄 계약';
+      line.detail = '';
+    }
+    setLines((current) => [...current, line]);
+    setMenuIndex(null);
+    return lines.length;
   };
+
   const focusCell = (row: number, column: number) => {
-    const target = document.querySelector<HTMLElement>(`[data-cell="${row}-${column}"]`);
-    target?.focus();
+    document.querySelector<HTMLElement>(`[data-cell="${row}-${column}"]`)?.focus();
   };
   const onKey = (event: KeyboardEvent, row: number, column: number) => {
-    if (event.key !== 'Enter') return;
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (row + 1 >= lines.length) setLines((current) => [...current, { ...emptyLine(), unitPrice }]);
-    window.setTimeout(() => focusCell(row + 1, column), 0);
+    if (row + 1 >= lines.length) addLine();
+    window.setTimeout(() => focusCell(Math.min(row + 1, lines.length), column), 0);
   };
   const pasteRows = (text: string, start: number) => {
     const rows = text.replace(/\r/g, '').split('\n').filter((row) => row.trim());
     if (!rows.some((row) => row.includes('\t'))) return false;
     const parsed = rows.map((row) => {
-      const [workItem = '', spec = '', quantity = '', unit = '', price = '', note = ''] = row.split('\t');
-      return { ...emptyLine(), workItem, spec, quantity, unit: unit || '㎡', unitPrice: price.replace(/,/g, ''), note };
+      const [category = '', detail = '', spec = '', quantity = '', price = '', note = ''] = row.split('\t');
+      const formula = catalogItem(category.trim())?.formula ?? 'direct';
+      const dims = parseLooseSpec(spec);
+      const each = parseEach(spec);
+      let line = newLine(method, price.replace(/[^0-9]/g, '') || unitPrice, memory);
+      line = {
+        ...line,
+        category: category.trim() || line.category,
+        detail: detail.trim(),
+        formula,
+        spec,
+        unit: formula === 'count' ? '개' : '㎡',
+        quantity,
+        unitPrice: price.replace(/[^0-9]/g, ''),
+        note,
+        touched: true,
+        lengthM: dims?.lengthM || '',
+        widthM: dims?.widthM || '',
+        count: dims?.count || each?.count || '',
+        eachArea: each?.eachArea || '',
+      };
+      return formula === 'direct' ? line : recalculate(line);
     });
     setLines((current) => [...current.slice(0, start), ...parsed, ...current.slice(start + parsed.length)]);
     return true;
   };
-  const addQuick = (item: (typeof QUICK)[number]) => {
-    const saved = memory[item.id];
-    const price = saved?.unitPrice || unitPrice;
-    const workItem = [method.trim(), item.name].filter(Boolean).join(' ');
-    let line: Draft = {
-      ...emptyLine(),
-      quickId: item.id,
-      workItem,
-      unit: item.mode === 'lump' ? '식' : (saved?.unit || '㎡'),
-      unitPrice: price,
-      kind: item.mode === 'lump' ? 'lump' : 'billable',
-      quantity: item.mode === 'lump' ? '1' : '',
-    };
-    if (item.mode === 'lane' || item.mode === 'area' || item.mode === 'symbol') {
-      line = withMeasure(line, emptyMeasure(item.mode, saved, widthMm));
-    }
-    setLines((current) => [...current, line]);
-  };
+
   const remember = (line: Draft) => {
-    if (!line.quickId || !line.measure) return;
-    const items = {
+    const key = `${line.category}/${line.detail}`;
+    persist({
       ...memory,
-      [line.quickId]: {
-        widthMm: line.measure.widthMm,
-        widthM: line.measure.widthM,
-        heightM: line.measure.heightM,
-        eachArea: line.measure.eachArea,
-        unit: line.unit,
-        unitPrice: line.unitPrice.replace(/,/g, ''),
+      items: {
+        ...memory.items,
+        [key]: { widthM: line.widthM, eachArea: line.eachArea, unit: line.unit, unitPrice: line.unitPrice.replace(/,/g, '') },
       },
-    };
-    setMemory(items);
-    persist(widthMm, unitPrice, items);
+    });
     setMessage('이 품목의 폭, 면적, 단위, 단가를 다음 행에 다시 씁니다.');
+  };
+  const addCustom = (kind: 'category' | 'detail', value: string, category = '') => {
+    const name = value.trim();
+    if (!name) return;
+    if (kind === 'category') {
+      if (categoriesOf(memory).includes(name)) return;
+      persist({ ...memory, categories: [...memory.categories, name] });
+      return;
+    }
+    const current = memory.details[category] ?? [];
+    if (detailsOf(category, memory).includes(name)) return;
+    persist({ ...memory, details: { ...memory.details, [category]: [...current, name] } });
   };
 
   const save = async (state: 'draft' | 'confirmed') => {
     if (pending) return;
     setPending(true);
     setMessage('');
+    const kept = lines.filter((line) => line.touched || line.itemLocked);
     const payload = {
       action: 'settlement',
       jobId,
@@ -257,15 +347,7 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
       adjustment: Number(adjustment.replace(/,/g, '')) || 0,
       expectedUpdatedAt: updatedAt,
       correctionReason: '',
-      lines: lines.filter((line) => line.workItem.trim() || Number(line.quantity.replace(/,/g, '')) || Number(line.unitPrice.replace(/,/g, ''))).map((line) => ({
-        kind: line.kind,
-        workItem: line.workItem,
-        spec: line.spec,
-        unit: line.unit,
-        note: line.note,
-        quantity: Number(line.quantity.replace(/,/g, '')) || 0,
-        unitPrice: Number(line.unitPrice.replace(/,/g, '')) || 0,
-      })),
+      lines: kept.map(linePayload),
     };
     const send = (correctionReason: string) => fetch('/api/admin/billing', {
       method: 'POST',
@@ -283,143 +365,72 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
     }
     setPending(false);
     setMessage(response.ok ? (state === 'confirmed' ? '정산을 저장했습니다.' : '정산을 임시 저장했습니다.') : (data.error ?? '저장하지 못했습니다.'));
-    if (response.ok) onChanged();
+    if (response.ok) {
+      const fresh = await fetch(`/api/admin/billing?job=${jobId}`).then((item) => item.json()).catch(() => null);
+      if (fresh?.settlement?.updatedAt) setUpdatedAt(fresh.settlement.updatedAt);
+      if (state === 'confirmed') setNeedsReason(true);
+      setLines(kept.map((line) => {
+        const sent = linePayload(line);
+        return { ...line, workItem: sent.workItem, spec: sent.spec, quantity: String(sent.quantity), itemLocked: true, specLocked: true, quantityLocked: true, touched: true };
+      }));
+      onChanged();
+    }
   };
 
-  const fields = (line: Draft, index: number) => [
-    <input key="item" data-cell={`${index}-0`} aria-label="품목" value={line.workItem} onChange={(event) => update(index, { workItem: event.target.value })} onKeyDown={(event) => onKey(event, index, 0)} onPaste={(event) => { if (pasteRows(event.clipboardData.getData('text'), index)) event.preventDefault(); }} className="min-h-11 w-full rounded border border-[#E2E8F0] px-2 text-sm" />,
-    <input key="spec" data-cell={`${index}-1`} aria-label="규격" value={line.spec} onChange={(event) => update(index, { spec: event.target.value })} onKeyDown={(event) => onKey(event, index, 1)} className="min-h-11 w-full rounded border border-[#E2E8F0] px-2 text-sm" />,
-    <input key="qty" data-cell={`${index}-2`} aria-label="수량" inputMode="decimal" value={line.quantity} onChange={(event) => update(index, { quantity: event.target.value.replace(/[^0-9.]/g, '') })} onKeyDown={(event) => onKey(event, index, 2)} className="min-h-11 w-full rounded border border-[#E2E8F0] px-2 text-right text-sm" />,
-    <input key="unit" data-cell={`${index}-3`} aria-label="단위" list="settlement-units" value={line.unit} onChange={(event) => update(index, { unit: event.target.value })} onKeyDown={(event) => onKey(event, index, 3)} className="min-h-11 w-full rounded border border-[#E2E8F0] px-2 text-sm" />,
-    <input key="price" data-cell={`${index}-4`} aria-label="단가" inputMode="numeric" value={moneyText(line.unitPrice)} onChange={(event) => update(index, { unitPrice: event.target.value.replace(/[^0-9]/g, '') })} onKeyDown={(event) => onKey(event, index, 4)} className="min-h-11 w-full rounded border border-[#E2E8F0] px-2 text-right text-sm" />,
-    <input key="note" data-cell={`${index}-5`} aria-label="비고" value={line.note} onChange={(event) => update(index, { note: event.target.value })} onKeyDown={(event) => onKey(event, index, 5)} className="min-h-11 w-full rounded border border-[#E2E8F0] px-2 text-sm" />,
-  ];
-
-  const measureFields = (line: Draft, index: number) => {
-    if (!line.measure) return null;
-    const inputClass = 'h-11 w-24 rounded border border-[#E2E8F0] px-2 text-right text-sm';
-    return (
-      <div className="flex flex-wrap items-end gap-2 text-xs">
-        {line.measure.mode === 'lane' && (
-          <>
-            <label>길이(m)<input aria-label="길이" inputMode="decimal" value={line.measure.lengthM} onChange={(event) => updateMeasure(index, { lengthM: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-            <label>폭(mm)<input aria-label="폭" inputMode="decimal" value={line.measure.widthMm} onChange={(event) => updateMeasure(index, { widthMm: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-            <label>개수<input aria-label="개수" inputMode="decimal" value={line.measure.count} onChange={(event) => updateMeasure(index, { count: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-          </>
-        )}
-        {line.measure.mode === 'area' && (
-          <>
-            <label>가로(m)<input aria-label="가로" inputMode="decimal" value={line.measure.widthM} onChange={(event) => updateMeasure(index, { widthM: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-            <label>세로(m)<input aria-label="세로" inputMode="decimal" value={line.measure.heightM} onChange={(event) => updateMeasure(index, { heightM: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-            <label>개수<input aria-label="개수" inputMode="decimal" value={line.measure.count} onChange={(event) => updateMeasure(index, { count: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-          </>
-        )}
-        {line.measure.mode === 'symbol' && (
-          <>
-            <button type="button" className="h-11 rounded-full border px-3 font-bold" onClick={() => updateMeasure(index, {}, !line.symbolDirect)}>{line.symbolDirect ? '면적 직접 입력' : '개당 면적'}</button>
-            {line.symbolDirect ? (
-              <label>면적(㎡)<input aria-label="직접 면적" inputMode="decimal" value={line.measure.directArea} onChange={(event) => updateMeasure(index, { directArea: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-            ) : (
-              <>
-                <label>개당(㎡)<input aria-label="개당 면적" inputMode="decimal" value={line.measure.eachArea} onChange={(event) => updateMeasure(index, { eachArea: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-                <label>개수<input aria-label="개수" inputMode="decimal" value={line.measure.count} onChange={(event) => updateMeasure(index, { count: event.target.value.replace(/[^0-9.]/g, '') })} className={inputClass} /></label>
-              </>
-            )}
-          </>
-        )}
-        <button type="button" className="h-11 rounded-full border px-3 font-bold" onClick={() => remember(line)}>이 품목 값 기억</button>
-      </div>
-    );
+  const openMobile = (index: number) => {
+    setMobileIndex(index);
+    setMenuIndex(null);
   };
 
   return (
-    <div className="fixed inset-0 z-40 overflow-auto bg-[#F4F6F8] p-3 pb-28 lg:left-56">
-      <datalist id="settlement-units">{UNITS.map((unit) => <option key={unit} value={unit} />)}</datalist>
+    <div className="fixed inset-0 z-40 overflow-x-hidden overflow-y-auto bg-[#F4F6F8] p-3 lg:left-56" onPaste={(event) => {
+      const row = Number((event.target as HTMLElement).closest('[data-row]')?.getAttribute('data-row') ?? '');
+      if (Number.isInteger(row) && pasteRows(event.clipboardData.getData('text'), row)) event.preventDefault();
+    }}>
       <button type="button" onClick={onBack} className="text-xs font-bold text-[#15803D]">목록</button>
       <h2 className="text-lg font-black">정산 물량</h2>
       <p className="text-sm font-bold">{jobName}</p>
-      <p className="text-[11px] text-[#64748B]">참고 물량은 합산하지 않습니다. 일괄 계약금액은 1식 행만 합산하고, 상세 물량은 참고로 남깁니다. 이미 저장된 물량은 치수를 바꾸기 전까지 그대로 둡니다.</p>
-      <div className="mt-3 flex flex-wrap items-end gap-2 rounded-xl border border-[#E2E8F0] bg-white p-3 text-xs">
+      <p className="text-[11px] text-[#64748B]">길이와 폭은 m입니다. 저장된 물량은 치수를 바꾸기 전까지 수량과 금액이 유지됩니다.</p>
+      <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-[#E2E8F0] bg-white p-3 text-xs lg:flex">
         <label className="font-bold">기본 공법
-          <input aria-label="기본 공법" value={method} onChange={(event) => setMethod(event.target.value)} className="mt-1 block h-11 w-48 rounded border border-[#E2E8F0] px-2 text-sm font-normal" />
-        </label>
-        <label className="font-bold">기본 폭(mm)
-          <input aria-label="기본 폭" inputMode="decimal" value={widthMm} onChange={(event) => { const next = event.target.value.replace(/[^0-9.]/g, ''); setWidthMm(next); persist(next, unitPrice, memory); }} className="mt-1 block h-11 w-28 rounded border border-[#E2E8F0] px-2 text-right text-sm font-normal" />
+          <input aria-label="기본 공법" value={method} onChange={(event) => setMethod(event.target.value)} className={`${fieldClass} mt-1 font-normal`} />
         </label>
         <label className="font-bold">기본 단가
-          <input aria-label="기본 단가" inputMode="numeric" value={moneyText(unitPrice)} onChange={(event) => { const next = event.target.value.replace(/[^0-9]/g, ''); setUnitPrice(next); persist(widthMm, next, memory); }} className="mt-1 block h-11 w-32 rounded border border-[#E2E8F0] px-2 text-right text-sm font-normal" />
+          <input aria-label="기본 단가" inputMode="numeric" value={moneyText(unitPrice)} onChange={(event) => { const next = event.target.value.replace(/[^0-9]/g, ''); setUnitPrice(next); persist({ ...memory, unitPrice: next }); }} className={`${fieldClass} mt-1 text-right font-normal`} />
         </label>
       </div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {QUICK.map((item) => (
-          <button key={item.id} type="button" className="h-11 rounded-full border bg-white px-3 text-xs font-bold" onClick={() => addQuick(item)}>{item.label}</button>
+
+      <div className="mt-3 hidden overflow-hidden rounded-xl border border-[#E2E8F0] bg-white lg:block">
+        <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.15fr)_minmax(0,1.8fr)_minmax(0,0.95fr)_minmax(0,0.75fr)_minmax(0,0.8fr)_2.25rem] bg-[#F8FAFC] px-2 py-2 text-xs font-bold">
+          <span>품목</span><span>상세품목</span><span>산출규격</span><span>수량(단위)</span><span>단가</span><span className="text-right">공급가액</span><span />
+        </div>
+        {lines.map((line, index) => (
+          <DesktopRow key={`${line.workItem}-${index}`} line={line} index={index} amount={line.kind === 'reference' ? 0 : lineAmount(priced[index].quantity, priced[index].unitPrice)} menuOpen={menuIndex === index} memory={memory} onUpdate={update} onKey={onKey} onMenu={() => setMenuIndex(menuIndex === index ? null : index)} onRemember={() => remember(line)} onCustom={addCustom} onMove={(delta) => setLines((current) => moveLine(current, index, delta))} onCopy={() => setLines((current) => [...current.slice(0, index + 1), { ...line }, ...current.slice(index + 1)])} onDelete={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} />
         ))}
       </div>
-      <div className="mt-2 hidden overflow-auto rounded-xl border border-[#E2E8F0] bg-white lg:block">
-        <table className="w-full min-w-[1280px] text-left text-sm">
-          <thead className="bg-[#F8FAFC] text-xs">
-            <tr>
-              <th className="p-2">구분</th><th>품목</th><th>규격</th><th>수량</th><th>단위</th><th>단가</th><th>비고</th><th className="min-w-28 whitespace-nowrap text-right">공급가액</th><th className="min-w-24 whitespace-nowrap text-right">세액</th><th />
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line, index) => {
-              const amount = line.kind === 'reference' ? 0 : lineAmount(priced[index].quantity, priced[index].unitPrice);
-              const tax = vatMode === 'exclusive' ? Math.round(amount * 0.1) : 0;
-              return (
-                <Fragment key={index}>
-                  <tr key={`${index}-row`} className="border-t border-[#E2E8F0]">
-                    <td className="p-1">
-                      <select aria-label="합산 구분" value={line.kind} onChange={(event) => update(index, { kind: event.target.value as SettlementKind })} className="h-11 rounded border border-[#E2E8F0] px-1 text-xs">
-                        <option value="billable">합산</option>
-                        <option value="lump">일괄</option>
-                        <option value="reference">참고</option>
-                      </select>
-                    </td>
-                    {fields(line, index).map((field) => <td key={field.key} className="p-1">{field}</td>)}
-                    <td className="whitespace-nowrap p-2 text-right tabular-nums">{formatWon(amount)}</td>
-                    <td className="whitespace-nowrap p-2 text-right tabular-nums">{formatWon(tax)}</td>
-                    <td className="p-1 text-xs whitespace-nowrap">
-                      <button type="button" className="mr-1 font-bold" onClick={() => move(index, -1)}>위</button>
-                      <button type="button" className="mr-1 font-bold" onClick={() => move(index, 1)}>아래</button>
-                      <button type="button" className="mr-1 font-bold" onClick={() => setLines([...lines.slice(0, index + 1), { ...line }, ...lines.slice(index + 1)])}>복제</button>
-                      <button type="button" className="font-bold text-[#B91C1C]" onClick={() => setLines(lines.filter((_, lineIndex) => lineIndex !== index))}>삭제</button>
-                    </td>
-                  </tr>
-                  {line.measure && <tr key={`${index}-measure`} className="border-t border-[#F1F5F9] bg-[#F8FAFC]"><td colSpan={10} className="p-2">{measureFields(line, index)}</td></tr>}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <div className="space-y-3 lg:hidden">
+
+      <div className="mt-3 space-y-2 lg:hidden">
         {lines.map((line, index) => {
           const amount = line.kind === 'reference' ? 0 : lineAmount(priced[index].quantity, priced[index].unitPrice);
+          const title = [line.category, line.detail].filter(Boolean).join(' · ') || line.workItem || '품목';
           return (
-            <article key={index} className="rounded-2xl border border-[#E2E8F0] bg-white p-3">
-              <select aria-label="합산 구분" value={line.kind} onChange={(event) => update(index, { kind: event.target.value as SettlementKind })} className="mb-2 h-11 w-full rounded border border-[#E2E8F0] text-sm">
-                <option value="billable">합산</option>
-                <option value="lump">일괄 계약</option>
-                <option value="reference">참고 물량</option>
-              </select>
-              {measureFields(line, index)}
-              <div className="mt-2 grid grid-cols-1 gap-2">{fields(line, index)}</div>
-              <p className="mt-2 text-sm font-black">공급가액 {formatWon(amount)}</p>
-              <div className="mt-2 flex gap-2 text-xs font-bold">
-                <button type="button" onClick={() => setLines([...lines.slice(0, index + 1), { ...line }, ...lines.slice(index + 1)])}>복제</button>
-                <button type="button" className="text-[#B91C1C]" onClick={() => setLines(lines.filter((_, lineIndex) => lineIndex !== index))}>삭제</button>
-              </div>
-            </article>
+            <button key={`${line.workItem}-${index}`} type="button" onClick={() => openMobile(index)} className="block w-full rounded-2xl border border-[#E2E8F0] bg-white p-3 text-left">
+              <span className="flex items-center justify-between gap-3 text-sm font-black">
+                <span className="min-w-0 truncate">{line.kind === 'reference' ? '참고 ' : line.kind === 'lump' ? '일괄 ' : ''}{title}</span>
+                <span className="shrink-0">{formatWon(amount)}</span>
+              </span>
+              <span className="mt-1 block truncate text-xs text-[#475569]">{displaySpec(line) || '규격 없음'} · {line.quantity || '0'}{line.unit} · {moneyText(line.unitPrice) || '0'}원</span>
+            </button>
           );
         })}
       </div>
+
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className="h-11 rounded-full border bg-white px-3 text-xs font-bold" onClick={() => setLines([...lines, { ...emptyLine(), unitPrice }])}>행 추가</button>
-        <button type="button" className="h-11 rounded-full border bg-white px-3 text-xs font-bold" onClick={() => addQuick(QUICK[8])}>일괄 계약금액</button>
+        <button type="button" className="h-11 rounded-full border bg-white px-3 text-xs font-bold" onClick={() => { const index = addLine(); if (window.innerWidth < 1024) setMobileIndex(index); }}>품목 추가</button>
+        <button type="button" className="h-11 rounded-full border bg-white px-3 text-xs font-bold" onClick={() => { const index = addLine('lump'); if (window.innerWidth < 1024) setMobileIndex(index); }}>일괄 계약</button>
         <button type="button" className="h-11 rounded-full border bg-white px-3 text-xs font-bold" onClick={() => setAdjustment(String(-(money.base % 10)))}>10원 절사</button>
         <label className="text-xs font-bold">부가세
-          <select value={vatMode} onChange={(event) => setVatMode(event.target.value as VatMode)} className="ml-1 h-11 rounded border bg-white px-2">
+          <select aria-label="부가세" value={vatMode} onChange={(event) => setVatMode(event.target.value as VatMode)} className="ml-1 h-11 rounded border bg-white px-2">
             <option value="exclusive">별도</option>
             <option value="inclusive">포함</option>
             <option value="none">없음</option>
@@ -430,16 +441,213 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
         </label>
       </div>
       <textarea aria-label="정산 메모" value={memo} onChange={(event) => setMemo(event.target.value)} placeholder="정산 메모" className="mt-3 min-h-16 w-full rounded-xl border border-[#E2E8F0] p-2 text-sm" />
-      <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl border border-[#E2E8F0] bg-white p-3 text-sm shadow lg:sticky lg:bottom-3 lg:grid-cols-4">
+      <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl border border-[#E2E8F0] bg-white p-3 text-sm lg:grid-cols-4">
         <p>공급가액 <b>{formatWon(money.supply)}</b></p>
         <p>부가세 <b>{formatWon(money.vat)}</b></p>
         <p>조정금액 <b>{formatWon(money.adjustment)}</b></p>
         <p>최종 정산금액 <b>{formatWon(money.total)}</b></p>
       </div>
       {message && <p className="mt-2 text-sm font-bold">{message}</p>}
-      <div className="mt-3 flex gap-2">
-        <button type="button" disabled={pending} onClick={() => void save('draft')} className="h-12 flex-1 rounded-full border bg-white text-sm font-bold disabled:opacity-60">{pending ? '저장 중' : '임시 저장'}</button>
-        <button type="button" disabled={pending} onClick={() => void save('confirmed')} className="h-12 flex-1 rounded-full bg-[#15803D] text-sm font-black text-white disabled:opacity-60">{pending ? '저장 중' : '정산 저장'}</button>
+      {!ready && <p className="mt-2 text-sm">불러오는 중...</p>}
+      <div className="mt-3 grid grid-cols-2 gap-2 pb-4">
+        <button type="button" disabled={pending} onClick={() => void save('draft')} className="h-12 rounded-full border bg-white text-sm font-bold disabled:opacity-60">{pending ? '저장 중' : '임시 저장'}</button>
+        <button type="button" disabled={pending} onClick={() => void save('confirmed')} className="h-12 rounded-full bg-[#15803D] text-sm font-black text-white disabled:opacity-60">{pending ? '저장 중' : '정산 저장'}</button>
+      </div>
+
+      {mobileIndex !== null && lines[mobileIndex] && (
+        <MobileEditor line={lines[mobileIndex]} memory={memory} onChange={(patch, measure) => update(mobileIndex, patch, measure)} onCustom={addCustom} onClose={() => setMobileIndex(null)} onApply={() => setMobileIndex(null)} onNext={() => { const index = addLine(); setMobileIndex(index); }} />
+      )}
+    </div>
+  );
+}
+
+function moveLine(lines: Draft[], index: number, delta: number) {
+  const next = index + delta;
+  if (next < 0 || next >= lines.length) return lines;
+  const copy = [...lines];
+  const [item] = copy.splice(index, 1);
+  copy.splice(next, 0, item);
+  return copy;
+}
+
+function Choice({ label, value, options, custom, compact, cell, onChange, onCustom, onKey }: { label: string; value: string; options: string[]; custom: boolean; compact?: boolean; cell?: string; onChange: (value: string, custom: boolean) => void; onCustom: (value: string) => void; onKey?: (event: KeyboardEvent<HTMLElement>) => void }) {
+  const listed = options.includes(value) || value === '';
+  if (custom || !listed) {
+    return <input data-cell={cell} aria-label={label} value={value} placeholder={`${label} 입력`} onChange={(event) => onChange(event.target.value, true)} onBlur={() => onCustom(value)} onKeyDown={onKey} className={compact ? compactClass : fieldClass} />;
+  }
+  return (
+    <select data-cell={cell} aria-label={label} value={value} onKeyDown={onKey} onChange={(event) => onChange(event.target.value === '__custom' ? '' : event.target.value, event.target.value === '__custom')} className={compact ? compactClass : fieldClass}>
+      <option value="">선택</option>
+      {options.map((option) => <option key={option} value={option}>{option}</option>)}
+      <option value="__custom">직접 입력</option>
+    </select>
+  );
+}
+
+function MeasureFields({ line, compact, onChange }: { line: Draft; compact?: boolean; onChange: (patch: Partial<Draft>, measure?: boolean) => void }) {
+  const input = compact ? `${compactClass} w-14 text-right` : fieldClass;
+  const choices = widthChoices(line.formula);
+  const customWidth = choices.length > 0 && line.widthM !== '' && !choices.includes(line.widthM);
+  if (line.formula === 'lump') return <span className="text-xs text-[#64748B]">1식</span>;
+  if (line.formula === 'direct') return <input aria-label="산출규격" value={line.spec} placeholder="규격" onChange={(event) => onChange({ spec: event.target.value, specLocked: false }, false)} className={compact ? compactClass : fieldClass} />;
+  if (line.formula === 'count') return <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={compact ? `${compactClass} w-20 text-right` : fieldClass} />;
+  if (line.formula === 'symbol') {
+    return (
+      <span className="flex min-w-0 items-center gap-1">
+        <input aria-label="개당 면적" inputMode="decimal" value={line.eachArea} placeholder="개당㎡" onChange={(event) => onChange({ eachArea: digits(event.target.value) }, true)} className={input} />
+        <span className="text-xs">×</span>
+        <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={input} />
+      </span>
+    );
+  }
+  if (line.formula === 'areaOnly') {
+    return <input aria-label="면적" inputMode="decimal" value={line.areaText} placeholder="면적㎡" onChange={(event) => onChange({ areaText: digits(event.target.value), directArea: true }, true)} className={compact ? `${compactClass} w-20 text-right` : fieldClass} />;
+  }
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      {line.formula === 'flexible' && (
+        <select aria-label="산출 방식" value={line.directArea ? 'area' : 'size'} onChange={(event) => onChange({ directArea: event.target.value === 'area', formula: 'flexible' }, true)} className={compact ? `${compactClass} w-14` : fieldClass}>
+          <option value="size">치수</option>
+          <option value="area">면적</option>
+        </select>
+      )}
+      {line.formula === 'flexible' && line.directArea ? (
+        <input aria-label="면적" inputMode="decimal" value={line.areaText} placeholder="면적" onChange={(event) => onChange({ areaText: digits(event.target.value), directArea: true }, true)} className={input} />
+      ) : (
+        <>
+          <input data-spec="length" aria-label="길이" inputMode="decimal" value={line.lengthM} placeholder="길이" onChange={(event) => onChange({ lengthM: digits(event.target.value) }, true)} className={input} />
+          <span className="text-xs">×</span>
+          {choices.length > 0 && !customWidth ? (
+            <select aria-label="폭" value={choices.includes(line.widthM) ? line.widthM : 'custom'} onChange={(event) => onChange({ widthM: event.target.value === 'custom' ? '' : event.target.value }, true)} className={compact ? `${compactClass} w-16` : fieldClass}>
+              {choices.map((choice) => <option key={choice} value={choice}>{choice}m</option>)}
+              <option value="custom">직접</option>
+            </select>
+          ) : (
+            <input aria-label="폭" inputMode="decimal" value={line.widthM} placeholder="폭" onChange={(event) => onChange({ widthM: digits(event.target.value) }, true)} className={input} />
+          )}
+          <span className="text-xs">×</span>
+          <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={input} />
+        </>
+      )}
+    </span>
+  );
+}
+
+function DesktopRow({ line, index, amount, menuOpen, memory, onUpdate, onKey, onMenu, onRemember, onCustom, onMove, onCopy, onDelete }: {
+  line: Draft;
+  index: number;
+  amount: number;
+  menuOpen: boolean;
+  memory: MemoryFile;
+  onUpdate: (index: number, patch: Partial<Draft>, measure?: boolean) => void;
+  onKey: (event: KeyboardEvent, row: number, column: number) => void;
+  onMenu: () => void;
+  onRemember: () => void;
+  onCustom: (kind: 'category' | 'detail', value: string, category?: string) => void;
+  onMove: (delta: number) => void;
+  onCopy: () => void;
+  onDelete: () => void;
+}) {
+  const units = UNITS.includes(line.unit) ? UNITS : [...UNITS, line.unit];
+  const quantityReadOnly = line.formula !== 'direct' && line.kind !== 'lump';
+  return (
+    <div data-row={index} className="border-t border-[#E2E8F0]">
+      <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.15fr)_minmax(0,1.8fr)_minmax(0,0.95fr)_minmax(0,0.75fr)_minmax(0,0.8fr)_2.25rem] items-center gap-1 px-2 py-0.5">
+        <Choice compact label="품목" value={line.category} options={categoriesOf(memory)} custom={line.customCategory} onChange={(value, custom) => onUpdate(index, { category: value, customCategory: custom, detail: custom ? '' : (detailsOf(value, memory)[0] ?? '') }, true)} onCustom={(value) => onCustom('category', value)} onKey={(event) => onKey(event, index, 0)} cell={`${index}-0`} />
+        <Choice compact label="상세품목" value={line.detail} options={detailsOf(line.category, memory)} custom={line.customDetail} onChange={(value, custom) => onUpdate(index, { detail: value, customDetail: custom })} onCustom={(value) => onCustom('detail', value, line.category)} onKey={(event) => onKey(event, index, 1)} cell={`${index}-1`} />
+        <div data-cell={`${index}-2`} onKeyDown={(event) => onKey(event, index, 2)}>
+          <MeasureFields compact line={line} onChange={(patch, measure) => onUpdate(index, patch, measure)} />
+        </div>
+        <div className="flex min-w-0 gap-1">
+          <input data-cell={`${index}-3`} aria-label="수량" inputMode="decimal" readOnly={quantityReadOnly} value={line.quantity} onChange={(event) => onUpdate(index, { quantity: digits(event.target.value), quantityLocked: false })} onKeyDown={(event) => onKey(event, index, 3)} className={`${compactClass} w-14 text-right ${quantityReadOnly ? 'bg-[#F8FAFC]' : ''}`} />
+          <select aria-label="단위" value={line.unit} onChange={(event) => onUpdate(index, { unit: event.target.value })} className={`${compactClass} w-12`}>
+            {(line.kind === 'lump' ? ['식'] : units).map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+          </select>
+        </div>
+        <input data-cell={`${index}-4`} aria-label="단가" inputMode="numeric" value={moneyText(line.unitPrice)} onChange={(event) => onUpdate(index, { unitPrice: event.target.value.replace(/[^0-9]/g, '') })} onKeyDown={(event) => onKey(event, index, 4)} className={`${compactClass} text-right`} />
+        <span className="truncate text-right text-xs font-bold tabular-nums">{line.kind === 'reference' ? '참고' : formatWon(amount)}</span>
+        <div className="relative">
+          <button type="button" aria-label={line.note ? '상세 옵션, 비고 있음' : '상세 옵션'} onClick={onMenu} className="h-9 w-8 rounded border text-sm font-black">⋯</button>
+          {menuOpen && (
+            <div className="absolute right-0 z-30 mt-1 w-36 rounded-xl border border-[#E2E8F0] bg-white p-1 text-xs shadow">
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold" onClick={() => { onUpdate(index, { noteOpen: !line.noteOpen }); onMenu(); }}>비고</button>
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold" onClick={() => { onUpdate(index, { kind: 'billable', formula: catalogItem(line.category)?.formula ?? line.formula }); onMenu(); }}>합산</button>
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold" onClick={() => { onUpdate(index, { kind: 'lump', formula: 'lump', unit: '식', quantity: '1' }, true); onMenu(); }}>일괄 계약</button>
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold" onClick={() => { onUpdate(index, { kind: 'reference' }); onMenu(); }}>참고 물량</button>
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold" onClick={() => { onRemember(); onMenu(); }}>값 기억</button>
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold" onClick={() => { onMove(-1); onMenu(); }}>위로</button>
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold" onClick={() => { onMove(1); onMenu(); }}>아래로</button>
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold" onClick={() => { onCopy(); onMenu(); }}>복제</button>
+              <button type="button" className="block h-9 w-full rounded text-left px-2 font-bold text-[#B91C1C]" onClick={onDelete}>삭제</button>
+            </div>
+          )}
+        </div>
+      </div>
+      {line.noteOpen && <div className="px-2 pb-2"><input aria-label="비고" value={line.note} placeholder="비고" onChange={(event) => onUpdate(index, { note: event.target.value })} className={fieldClass} /></div>}
+    </div>
+  );
+}
+
+function MobileEditor({ line, memory, onChange, onCustom, onClose, onApply, onNext }: {
+  line: Draft;
+  memory: MemoryFile;
+  onChange: (patch: Partial<Draft>, measure?: boolean) => void;
+  onCustom: (kind: 'category' | 'detail', value: string, category?: string) => void;
+  onClose: () => void;
+  onApply: () => void;
+  onNext: () => void;
+}) {
+  const units = UNITS.includes(line.unit) ? UNITS : [...UNITS, line.unit];
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#F4F6F8] p-3 lg:hidden">
+      <button type="button" onClick={onClose} className="text-xs font-bold text-[#15803D]">목록으로</button>
+      <h3 className="mt-2 text-lg font-black">품목 {line.category || '추가'}</h3>
+      <div className="mt-3 space-y-3 rounded-2xl border border-[#E2E8F0] bg-white p-3">
+        <label className="block text-xs font-bold">품목
+          <span className="mt-1 block"><Choice label="품목" value={line.category} options={categoriesOf(memory)} custom={line.customCategory} onChange={(value, custom) => onChange({ category: value, customCategory: custom, detail: custom ? '' : (detailsOf(value, memory)[0] ?? '') }, true)} onCustom={(value) => onCustom('category', value)} /></span>
+        </label>
+        <label className="block text-xs font-bold">상세품목
+          <span className="mt-1 block"><Choice label="상세품목" value={line.detail} options={detailsOf(line.category, memory)} custom={line.customDetail} onChange={(value, custom) => onChange({ detail: value, customDetail: custom })} onCustom={(value) => onCustom('detail', value, line.category)} /></span>
+        </label>
+        {line.formula === 'flexible' && (
+          <label className="block text-xs font-bold">산출 방식
+            <select aria-label="산출 방식" value={line.directArea ? 'area' : 'size'} onChange={(event) => onChange({ directArea: event.target.value === 'area' }, true)} className={`${fieldClass} mt-1`}>
+              <option value="size">길이×폭×개수</option>
+              <option value="area">실제 면적</option>
+            </select>
+          </label>
+        )}
+        <label className="block text-xs font-bold">산출규격
+          <span className="mt-1 block"><MeasureFields line={line} onChange={onChange} /></span>
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs font-bold">수량
+            <input aria-label="수량" inputMode="decimal" readOnly={line.formula !== 'direct' && line.kind !== 'lump'} value={line.quantity} onChange={(event) => onChange({ quantity: digits(event.target.value), quantityLocked: false })} className={`${fieldClass} mt-1 text-right`} />
+          </label>
+          <label className="text-xs font-bold">단위
+            <select aria-label="단위" value={line.unit} onChange={(event) => onChange({ unit: event.target.value })} className={`${fieldClass} mt-1`}>
+              {(line.kind === 'lump' ? ['식'] : units).map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+            </select>
+          </label>
+        </div>
+        <label className="block text-xs font-bold">단가
+          <input aria-label="단가" inputMode="numeric" value={moneyText(line.unitPrice)} onChange={(event) => onChange({ unitPrice: event.target.value.replace(/[^0-9]/g, '') })} className={`${fieldClass} mt-1 text-right`} />
+        </label>
+        <label className="block text-xs font-bold">합산
+          <select aria-label="합산 구분" value={line.kind} onChange={(event) => onChange(event.target.value === 'lump' ? { kind: 'lump', formula: 'lump', unit: '식', quantity: '1' } : { kind: event.target.value as SettlementKind, formula: event.target.value === 'billable' ? (catalogItem(line.category)?.formula ?? line.formula) : line.formula }, event.target.value === 'lump')} className={`${fieldClass} mt-1`}>
+            <option value="billable">합산</option>
+            <option value="lump">일괄 계약</option>
+            <option value="reference">참고 물량</option>
+          </select>
+        </label>
+        <details>
+          <summary className="text-xs font-bold">비고</summary>
+          <input aria-label="비고" value={line.note} onChange={(event) => onChange({ note: event.target.value })} className={`${fieldClass} mt-1`} />
+        </details>
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2 pb-4">
+        <button type="button" onClick={onApply} className="h-12 rounded-full border bg-white text-sm font-bold">품목 적용</button>
+        <button type="button" onClick={onNext} className="h-12 rounded-full bg-[#15803D] text-sm font-black text-white">적용 후 다음</button>
       </div>
     </div>
   );
