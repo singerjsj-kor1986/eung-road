@@ -15,6 +15,7 @@ import {
 } from './billingMath';
 import { commitBillingChange, JobLifecycleError } from './jobLifecycle';
 import { FieldJob, FieldPhoto } from './types';
+import { workItemLabel } from './workItems';
 
 export const BILLING_SQL_HINT = '공사대금 저장소가 없습니다. Supabase SQL Editor에서 supabase/billing.sql 을 실행하세요. 기존 현장, 직원, 사진, 시공 실적은 삭제되지 않습니다.';
 
@@ -321,6 +322,7 @@ export async function billingDetail(jobId: string, today: string) {
       workDate: job.workDate,
       endDate: job.endDate || job.workDate,
       completedOn: seoulDate(job.completedAt),
+      workMethods: (job.workItems?.length ? job.workItems : [job.method]).map((id) => workItemLabel(id)),
     },
     summary,
     settlement: {

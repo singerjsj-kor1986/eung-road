@@ -31,7 +31,8 @@ export interface StaffAccount {
   sessionVersion: number;
   approvedAt: string | null;
   disabledAt: string | null;
-  createdAt: string;
+  createdAt: string | null;
+  hireDate: string | null;
   accessLevel: 'staff' | 'admin';
   deletedAt: string | null;
   deletedByName: string;
@@ -46,7 +47,8 @@ interface StaffRow {
   password_hash?: string | null;
   approved_at?: string | null;
   disabled_at?: string | null;
-  created_at: string;
+  created_at?: string | null;
+  hire_date?: string | null;
   access_level?: string | null;
   deleted_at?: string | null;
   deleted_by_name?: string | null;
@@ -59,6 +61,7 @@ export type StaffLoginResult =
 let dummyPasswordHash: Promise<string> | null = null;
 let accessColumn: boolean | null = null;
 let deletedColumn: boolean | null = null;
+let hireColumn: boolean | null = null;
 const DELETE_SQL = '계정 삭제를 쓰려면 Supabase SQL Editor에서 supabase/phase3.sql 을 실행하세요. 기존 계정은 지우지 않습니다.';
 
 async function accessColumnReady(): Promise<boolean> {
@@ -123,7 +126,8 @@ function toAccount(row: StaffRow): StaffAccount {
     sessionVersion: row.session_version,
     approvedAt: row.approved_at ?? null,
     disabledAt: row.disabled_at ?? null,
-    createdAt: row.created_at,
+    createdAt: row.created_at || null,
+    hireDate: row.hire_date || null,
     accessLevel: accessLevelOf(row),
     deletedAt: row.deleted_at ?? null,
     deletedByName: row.deleted_by_name ?? '',
@@ -157,10 +161,27 @@ async function deletedColumnReady(): Promise<boolean> {
   return deletedColumn;
 }
 
+async function hireColumnReady(): Promise<boolean> {
+  if (hireColumn !== null) return hireColumn;
+  const base = process.env.SUPABASE_URL?.replace(/\/$/, '');
+  const key = getSupabaseServerKey();
+  if (!base || !key) {
+    hireColumn = false;
+    return false;
+  }
+  const response = await fetch(`${base}/rest/v1/staff_accounts?select=hire_date&limit=1`, {
+    cache: 'no-store',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' },
+  });
+  hireColumn = response.ok;
+  return hireColumn;
+}
+
 async function accountColumns(includePassword = false): Promise<string> {
   const access = (await accessColumnReady()) ? ',access_level' : '';
   const deleted = (await deletedColumnReady()) ? ',deleted_at,deleted_by_name' : '';
-  const columns = `${ACCOUNT_COLUMNS}${access}${deleted}`;
+  const hire = (await hireColumnReady()) ? ',hire_date' : '';
+  const columns = `${ACCOUNT_COLUMNS}${access}${deleted}${hire}`;
   return includePassword ? `${columns},password_hash` : columns;
 }
 

@@ -8,6 +8,8 @@ interface StaffAccount {
   displayName: string;
   status: 'pending' | 'active' | 'disabled';
   accessLevel: 'staff' | 'admin';
+  createdAt?: string | null;
+  hireDate?: string | null;
   deletedAt?: string | null;
 }
 
@@ -19,6 +21,17 @@ const STATUS_LABEL = {
 
 const DUTY_LABEL = { staff: '일반 직원', admin: '경리' } as const;
 
+function signupDate(value: string | null | undefined) {
+  if (!value) return '확인되지 않음';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '확인되지 않음';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+function hireDate(value: string | null | undefined) {
+  return value ? value.slice(0, 10) : '미입력';
+}
+
 export default function StaffManager({ canManage }: { canManage: boolean }) {
   const [staff, setStaff] = useState<StaffAccount[]>([]);
   const [displayName, setDisplayName] = useState('');
@@ -26,6 +39,7 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
   const [password, setPassword] = useState('');
   const [accessLevel, setAccessLevel] = useState<'staff' | 'admin'>('staff');
   const [editAccess, setEditAccess] = useState<'staff' | 'admin'>('staff');
+  const [editStatus, setEditStatus] = useState<StaffAccount['status']>('active');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editAccountId, setEditAccountId] = useState('');
@@ -121,32 +135,35 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
       setError(data.error ?? '직원 계정을 수정하지 못했습니다.');
       return;
     }
+    const original = staff.find((item) => item.id === editingId);
+    if (original && editStatus !== original.status && (editStatus === 'active' || editStatus === 'disabled')) {
+      const confirmed = window.confirm(editStatus === 'active'
+        ? `${original.displayName} 계정을 사용 중으로 바꾸고 기존 로그인 세션을 끊을까요?`
+        : `${original.displayName} 계정을 사용 중지하고 로그인 세션을 끊을까요?`);
+      if (!confirmed) {
+        setNotice('계정 정보는 저장했지만 사용 상태는 바꾸지 않았습니다.');
+        setEditingId(null);
+        setEditPassword('');
+        await load();
+        return;
+      }
+      const statusResponse = await fetch(`/api/admin/staff/${editingId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: editStatus === 'active' ? 'enable' : 'disable' }),
+      });
+      const statusData = await statusResponse.json();
+      if (!statusResponse.ok) {
+        setError(statusData.error ?? '사용 상태를 바꾸지 못했습니다.');
+        await load();
+        return;
+      }
+    }
     setEditingId(null);
     setEditPassword('');
     setNotice(changedPassword
       ? '비밀번호를 저장했습니다. 이전 로그인 세션은 끊기고, 새 비밀번호로 로그인할 수 있습니다.'
       : '계정 정보를 저장했습니다.');
-    await load();
-  };
-
-  const setActive = async (item: StaffAccount, active: boolean) => {
-    const message = item.status === 'pending'
-      ? `${item.displayName} 계정에 권한을 부여하면 로그인할 수 있습니다. 진행할까요?`
-      : active
-        ? `${item.displayName} 계정을 다시 사용할까요?`
-        : `${item.displayName} 계정을 중지하고 로그인 세션을 끊을까요?`;
-    if (!window.confirm(message)) return;
-    setError('');
-    const response = await fetch(`/api/admin/staff/${item.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: active ? 'enable' : 'disable' }),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      setError(data.error ?? '직원 계정을 수정하지 못했습니다.');
-      return;
-    }
     await load();
   };
 
@@ -172,6 +189,17 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
     await load();
   };
 
+  const openEdit = (item: StaffAccount) => {
+    setEditingId(item.id);
+    setEditName(item.displayName);
+    setEditAccountId(item.accountId);
+    setEditPassword('');
+    setEditAccess(item.accessLevel === 'admin' ? 'admin' : 'staff');
+    setEditStatus(item.status);
+  };
+
+  const editing = staff.find((item) => item.id === editingId);
+
   const editForm = editingId ? (
     <form onSubmit={(event) => save(event, false)} className="rounded-3xl border border-white/10 bg-[#020617] p-4">
       <label className="block text-xs font-bold text-white/50">이름
@@ -189,6 +217,14 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
           <option value="staff">일반 직원 · 직원 권한</option>
         </select>
       </label>
+      <label className="mt-3 block text-xs font-bold text-white/50">사용 상태
+        <select value={editStatus} onChange={(event) => setEditStatus(event.target.value as StaffAccount['status'])} className="mt-1 w-full rounded-xl border border-white/10 bg-[#0F172A] px-3 py-3 text-sm outline-none focus:border-[#22C55E]">
+          {editStatus === 'pending' && <option value="pending">승인 대기</option>}
+          <option value="active">사용 중</option>
+          <option value="disabled">사용 중지</option>
+        </select>
+      </label>
+      <p className="mt-3 text-xs text-white/50">가입일 {signupDate(editing?.createdAt)} · 입사일 {hireDate(editing?.hireDate)}. 가입일은 계정이 만들어진 날이고, 입사일과는 다릅니다.</p>
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="submit" disabled={pending} className="rounded-xl bg-[#22C55E] px-3 py-2 text-xs font-black text-[#020617] disabled:opacity-60">{pending ? '저장 중' : '수정 저장'}</button>
         <button type="button" disabled={pending} onClick={(event) => save(event as unknown as FormEvent, true)} className="rounded-xl border border-white/15 px-3 py-2 text-xs font-bold">비밀번호 초기화</button>
@@ -229,7 +265,7 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
             <option value="staff">일반 직원 · 직원 권한</option>
           </select>
         </label>
-        <p className="mt-3 text-xs text-white/50">등록한 계정은 바로 사용할 수 있습니다. 사용 중지는 목록에서 바꿉니다.</p>
+        <p className="mt-3 text-xs text-white/50">등록한 계정은 바로 사용할 수 있습니다. 사용 상태는 수정창에서 바꿉니다.</p>
         <button type="submit" disabled={pending} className="mt-4 w-full rounded-xl bg-[#22C55E] py-3 text-sm font-black text-[#020617] disabled:opacity-60">
           {pending ? '등록 중...' : '계정 등록'}
         </button>
@@ -247,6 +283,8 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
               <th>아이디</th>
               <th>직무</th>
               <th>권한</th>
+              <th>가입일</th>
+              <th>입사일</th>
               <th>사용 상태</th>
               {canManage && <th>관리</th>}
             </tr>
@@ -258,14 +296,13 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
                 <td>{item.accountId}</td>
                 <td>{DUTY_LABEL[item.accessLevel]}</td>
                 <td>{item.accessLevel === 'admin' ? '관리자' : '직원'}</td>
+                <td>{signupDate(item.createdAt)}</td>
+                <td>{hireDate(item.hireDate)}</td>
                 <td>{STATUS_LABEL[item.status]}</td>
                 {canManage && (
                   <td>
-                    <button type="button" className="mr-1 rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => { setEditingId(item.id); setEditName(item.displayName); setEditAccountId(item.accountId); setEditPassword(''); setEditAccess(item.accessLevel === 'admin' ? 'admin' : 'staff'); }}>수정</button>
-                    {showDeleted ? <button type="button" className="rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => void removeOrRestore(item, true)}>복구</button> : <>
-                      <button type="button" className="mr-1 rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => setActive(item, item.status !== 'active')}>{item.status === 'pending' ? '권한 부여' : item.status === 'disabled' ? '활성화' : '중지'}</button>
-                      <button type="button" className="rounded border px-1.5 py-1 text-[11px] font-bold text-[#B91C1C]" onClick={() => void removeOrRestore(item, false)}>삭제</button>
-                    </>}
+                    <button type="button" className="mr-1 rounded border px-1.5 py-1 text-[11px] font-bold" onClick={() => openEdit(item)}>수정</button>
+                    <button type="button" className="rounded border px-1.5 py-1 text-[11px] font-bold text-[#B91C1C]" onClick={() => void removeOrRestore(item, showDeleted)}>{showDeleted ? '복구' : '삭제'}</button>
                   </td>
                 )}
               </tr>
@@ -297,6 +334,15 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
                     <option value="staff">일반 직원 · 직원 권한</option>
                   </select>
                 </label>
+                <label className="block text-xs font-bold text-white/50">
+                  사용 상태
+                  <select value={editStatus} onChange={(event) => setEditStatus(event.target.value as StaffAccount['status'])} className="mt-1 w-full rounded-xl border border-white/10 bg-[#0F172A] px-3 py-3 text-sm outline-none focus:border-[#22C55E]">
+                    {editStatus === 'pending' && <option value="pending">승인 대기</option>}
+                    <option value="active">사용 중</option>
+                    <option value="disabled">사용 중지</option>
+                  </select>
+                </label>
+                <p className="text-xs text-white/50">가입일 {signupDate(item.createdAt)} · 입사일 {hireDate(item.hireDate)}</p>
                 <div className="flex flex-wrap gap-2">
                   <button type="submit" className="rounded-xl bg-[#22C55E] px-3 py-2 text-xs font-black text-[#020617]">수정 저장</button>
                   <button
@@ -315,31 +361,19 @@ export default function StaffManager({ canManage }: { canManage: boolean }) {
                   <div className="min-w-0">
                     <h3 className="truncate text-base font-black">{item.displayName}</h3>
                     <p className="truncate text-xs text-white/45">{item.accountId} · {DUTY_LABEL[item.accessLevel] ?? '일반 직원'}</p>
+                    <p className="text-xs text-white/45">가입일 {signupDate(item.createdAt)} · 입사일 {hireDate(item.hireDate)}</p>
                   </div>
                   <span className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[11px] font-bold">{STATUS_LABEL[item.status]}</span>
                 </div>
                 {canManage && <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditingId(item.id);
-                      setEditName(item.displayName);
-                      setEditAccountId(item.accountId);
-                      setEditPassword('');
-                      setEditAccess(item.accessLevel === 'admin' ? 'admin' : 'staff');
-                    }}
+                    onClick={() => openEdit(item)}
                     className="rounded-xl border border-white/15 px-3 py-2 text-xs font-bold"
                   >
                     수정
                   </button>
                   <button type="button" onClick={() => void removeOrRestore(item, showDeleted)} className="rounded-xl border border-white/15 px-3 py-2 text-xs font-bold">{showDeleted ? '복구' : '삭제'}</button>
-                  {item.status === 'pending' ? (
-                    <button type="button" onClick={() => setActive(item, true)} className="rounded-xl border border-white/15 px-3 py-2 text-xs font-bold">권한 부여</button>
-                  ) : item.status === 'disabled' ? (
-                    <button type="button" onClick={() => setActive(item, true)} className="rounded-xl border border-white/15 px-3 py-2 text-xs font-bold">다시 활성화</button>
-                  ) : (
-                    <button type="button" onClick={() => setActive(item, false)} className="rounded-xl border border-[#FDE68A]/40 px-3 py-2 text-xs font-bold text-[#FDE68A]">비활성화</button>
-                  )}
                 </div>}
               </>
             )}
