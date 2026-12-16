@@ -7,9 +7,11 @@ import {
   CATALOG,
   METHODS,
   catalogItem,
+  defaultUnit,
   displaySpec,
   Formula,
   interpretLine,
+  isCountUnit,
   measuredQuantity,
   measuredSpec,
   parseEach,
@@ -61,10 +63,10 @@ interface MemoryFile {
 }
 
 const MEMORY_KEY = 'eung-settlement-entry-v2';
-const UNITS = ['㎡', '개', '개소'];
+const UNITS = ['㎡', '개', '개소', '대'];
 const fieldClass = 'h-10 w-full min-w-0 rounded border border-[#E2E8F0] bg-white px-2 text-sm';
-const compactClass = 'h-8 min-w-0 rounded border border-[#E2E8F0] bg-white px-1.5 text-[13px]';
-const COLS = 'grid-cols-[minmax(4rem,0.8fr)_minmax(4.25rem,0.85fr)_minmax(4.25rem,0.9fr)_minmax(15rem,2fr)_minmax(6.5rem,0.8fr)_minmax(4.5rem,0.65fr)_minmax(5.5rem,0.7fr)_1.75rem]';
+const compactClass = 'h-[30px] min-w-0 rounded border border-[#E2E8F0] bg-white px-1.5 text-[13px]! leading-none';
+const COLS = 'grid-cols-[minmax(8rem,13fr)_minmax(7.5rem,13fr)_minmax(8.25rem,14fr)_minmax(22rem,36fr)_minmax(7.5rem,11fr)_minmax(5rem,8fr)_minmax(6rem,9fr)_1.75rem]';
 
 const emptyMemory = (): MemoryFile => ({ unitPrice: '', categories: [], details: {}, methods: [], items: {} });
 
@@ -182,13 +184,14 @@ function composeWorkItem(line: Draft) {
 }
 
 function linePayload(line: Draft) {
+  const measured = line.quantityLocked ? null : measuredQuantity(line);
   return {
     kind: line.kind,
     workItem: composeWorkItem(line),
-    spec: line.specLocked ? line.spec : measuredSpec(line),
+    spec: line.specLocked || isCountUnit(line.unit) ? line.spec : measuredSpec(line),
     unit: line.unit,
     note: line.note,
-    quantity: Number((line.quantityLocked ? line.quantity : String(measuredQuantity(line) ?? line.quantity)).replace(/,/g, '')) || 0,
+    quantity: Number((measured === null ? line.quantity : String(measured)).replace(/,/g, '')) || 0,
     unitPrice: Number(line.unitPrice.replace(/,/g, '')) || 0,
   };
 }
@@ -262,10 +265,25 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
         next.formula = catalogItem(patch.category)?.formula ?? 'direct';
         next.itemLocked = false;
         next.directArea = false;
+        next.customDetail = false;
+        if (!line.itemLocked) {
+          next.unit = line.kind === 'lump' ? '식' : defaultUnit(patch.category);
+          next.quantityLocked = true;
+          next.specLocked = true;
+        }
+      }
+      if (patch.unit !== undefined && patch.unit !== line.unit) {
+        next.directArea = false;
+        next.quantityLocked = true;
+        next.specLocked = true;
       }
       if (patch.methodLabel !== undefined && patch.methodLabel !== line.methodLabel) next.itemLocked = false;
       if (patch.detail !== undefined && patch.detail !== line.detail) next.itemLocked = false;
-      return measure || patch.directArea !== undefined || patch.kind === 'lump' ? recalculate(next) : next;
+      if (patch.directArea !== undefined && !measure) {
+        next.quantityLocked = true;
+        next.specLocked = true;
+      }
+      return measure || patch.kind === 'lump' ? recalculate(next) : next;
     }));
   };
 
@@ -308,7 +326,7 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
         detail: detail.trim(),
         formula,
         spec,
-        unit: formula === 'count' ? '개' : '㎡',
+        unit: defaultUnit(category.trim() || line.category) === '대' ? '대' : formula === 'count' ? '개' : '㎡',
         quantity,
         unitPrice: price.replace(/[^0-9]/g, ''),
         note,
@@ -318,7 +336,7 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
         count: dims?.count || each?.count || '',
         eachArea: each?.eachArea || '',
       };
-      return formula === 'direct' ? line : recalculate(line);
+      return isCountUnit(line.unit) || formula === 'direct' ? line : recalculate(line);
     });
     setLines((current) => [...current.slice(0, start), ...parsed, ...current.slice(start + parsed.length)]);
     return true;
@@ -406,25 +424,25 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
   };
 
   return (
-    <div className="fixed inset-0 z-40 overflow-x-hidden overflow-y-auto bg-[#F4F6F8] p-3 lg:left-56" onPaste={(event) => {
+    <div className="@container/settlement fixed inset-0 z-40 overflow-x-hidden overflow-y-auto bg-[#F4F6F8] p-3 lg:left-56" onPaste={(event) => {
       const row = Number((event.target as HTMLElement).closest('[data-row]')?.getAttribute('data-row') ?? '');
       if (Number.isInteger(row) && pasteRows(event.clipboardData.getData('text'), row)) event.preventDefault();
     }}>
       <button type="button" onClick={onBack} className="text-xs font-bold text-[#15803D]">목록</button>
       <h2 className="text-lg font-black">정산 물량</h2>
       <p className="text-sm font-bold">{jobName}</p>
-      <p className="text-[13px] text-[#64748B]">길이와 폭은 m입니다. 저장된 물량은 치수를 바꾸기 전까지 수량과 금액이 유지됩니다.</p>
+      <p className="text-[13px] text-[#64748B]">㎡는 치수로 계산하거나 측정 면적을 직접 넣습니다. 대, 개, 개소는 수량을 직접 입력하고 저장된 금액은 그대로 둡니다.</p>
 
-      <div className="mt-2 hidden rounded-xl border border-[#E2E8F0] bg-white lg:block">
-        <div className={`grid ${COLS} bg-[#F8FAFC] px-2 py-1.5 text-[13px] font-bold`}>
-          <span>공법</span><span>품목</span><span>상세품목</span><span>산출규격</span><span>수량(단위)</span><span className="text-right">단가</span><span className="text-right">공급가액</span><span />
+      <div className="settlement-grid mt-2 hidden rounded-xl border border-[#E2E8F0] bg-white @min-[1100px]/settlement:block">
+        <div className={`grid ${COLS} items-center gap-1 bg-[#F8FAFC] px-2 py-2 text-[13px] font-bold leading-none`}>
+          <span className="whitespace-nowrap">공법</span><span className="whitespace-nowrap">품목</span><span className="whitespace-nowrap">상세품목</span><span className="whitespace-nowrap">산출규격</span><span className="whitespace-nowrap">수량(단위)</span><span className="whitespace-nowrap text-right">단가</span><span className="whitespace-nowrap text-right">공급가액</span><span />
         </div>
         {lines.map((line, index) => (
           <DesktopRow key={`${line.workItem}-${index}`} line={line} index={index} amount={line.kind === 'reference' ? 0 : lineAmount(priced[index].quantity, priced[index].unitPrice)} menuOpen={menuIndex === index} jobMethods={jobMethods} memory={memory} onUpdate={update} onKey={onKey} onMenu={() => setMenuIndex(menuIndex === index ? null : index)} onRemember={() => remember(line)} onCustom={addCustom} onMove={(delta) => { setMenuIndex(null); setLines((current) => moveLine(current, index, delta)); }} onCopy={() => { setMenuIndex(null); setLines((current) => [...current.slice(0, index + 1), { ...line }, ...current.slice(index + 1)]); }} onDelete={() => { if (!window.confirm('이 품목을 삭제할까요? 저장하면 정산에서 빠지고, 청구와 입금 기록은 남습니다.')) return; setMenuIndex(null); setLines((current) => current.filter((_, lineIndex) => lineIndex !== index)); }} />
         ))}
       </div>
 
-      <div className="mt-3 space-y-2 lg:hidden">
+      <div className="mt-3 space-y-2 @min-[1100px]/settlement:hidden">
         {lines.map((line, index) => {
           const amount = line.kind === 'reference' ? 0 : lineAmount(priced[index].quantity, priced[index].unitPrice);
           return (
@@ -439,27 +457,27 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
         })}
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <button type="button" className="h-9 rounded-full border bg-white px-3 text-[13px] font-bold" onClick={() => { const index = addLine(); if (window.innerWidth < 1024) setMobileIndex(index); }}>품목 추가</button>
-        <button type="button" className="h-9 rounded-full border bg-white px-3 text-[13px] font-bold" onClick={() => { const index = addLine('lump'); if (window.innerWidth < 1024) setMobileIndex(index); }}>일괄 계약</button>
+      <div className="settlement-tools mt-2 flex flex-wrap items-center gap-1">
+        <button type="button" className="h-9 rounded-full border bg-white px-3 text-[13px] font-bold lg:h-8" onClick={() => { const index = addLine(); if (sheetIsNarrow()) setMobileIndex(index); }}>품목 추가</button>
+        <button type="button" className="h-9 rounded-full border bg-white px-3 text-[13px] font-bold lg:h-8" onClick={() => { const index = addLine('lump'); if (sheetIsNarrow()) setMobileIndex(index); }}>일괄 계약</button>
         <label className="text-[13px] font-bold">절사
-          <select aria-label="절사 단위" value={truncationUnit} onChange={(event) => setTruncationUnit(event.target.value)} className="ml-1 h-9 rounded border bg-white px-2">
+          <select aria-label="절사 단위" value={truncationUnit} onChange={(event) => setTruncationUnit(event.target.value)} className="ml-1 h-9 rounded border bg-white px-2 lg:h-8 lg:pr-5 lg:text-[13px]!">
             <option value="10">10원</option>
             <option value="100">100원</option>
             <option value="1000">1,000원</option>
             <option value="10000">10,000원</option>
           </select>
         </label>
-        <button type="button" className="h-9 rounded-full border bg-white px-3 text-[13px] font-bold" onClick={() => setTruncation(truncationAdjustment(money.base, manualAdjustment, Number(truncationUnit)))}>공급가액 절사</button>
+        <button type="button" className="h-9 rounded-full border bg-white px-3 text-[13px] font-bold lg:h-8" onClick={() => setTruncation(truncationAdjustment(money.base, manualAdjustment, Number(truncationUnit), vatMode))}>공급가액 절사</button>
         <label className="text-[13px] font-bold">부가세
-          <select aria-label="부가세" value={vatMode} onChange={(event) => setVatMode(event.target.value as VatMode)} className="ml-1 h-9 rounded border bg-white px-2">
+          <select aria-label="부가세" value={vatMode} onChange={(event) => setVatMode(event.target.value as VatMode)} className="ml-1 h-9 rounded border bg-white px-2 lg:h-8 lg:pr-5 lg:text-[13px]!">
             <option value="exclusive">별도</option>
             <option value="inclusive">포함</option>
             <option value="none">없음</option>
           </select>
         </label>
         <label className="text-[13px] font-bold">조정금액
-          <input aria-label="조정금액" inputMode="numeric" value={adjustment} onChange={(event) => setAdjustment(event.target.value.replace(/[^0-9-]/g, ''))} className="ml-1 h-9 w-28 rounded border px-2 text-right" />
+          <input aria-label="조정금액" inputMode="numeric" value={adjustment} onChange={(event) => setAdjustment(event.target.value.replace(/[^0-9-]/g, ''))} className="ml-1 h-9 w-28 rounded border px-2 text-right lg:h-8 lg:w-24 lg:text-[13px]!" />
         </label>
         {truncation !== 0 && <span className="text-[13px] font-bold">절사 {formatWon(truncation)}</span>}
       </div>
@@ -475,9 +493,9 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
       </div>
       {message && <p className="mt-2 text-sm font-bold">{message}</p>}
       {!ready && <p className="mt-2 text-sm">불러오는 중...</p>}
-      <div className="mt-3 grid grid-cols-2 gap-2 pb-4">
-        <button type="button" disabled={pending} onClick={() => void save('draft')} className="h-12 rounded-full border bg-white text-sm font-bold disabled:opacity-60">{pending ? '저장 중' : '임시 저장'}</button>
-        <button type="button" disabled={pending} onClick={() => void save('confirmed')} className="h-12 rounded-full bg-[#15803D] text-sm font-black text-white disabled:opacity-60">{pending ? '저장 중' : '정산 저장'}</button>
+      <div className="mt-3 grid grid-cols-2 gap-2 pb-4 lg:flex lg:justify-end">
+        <button type="button" disabled={pending} onClick={() => void save('draft')} className="h-12 rounded-full border bg-white text-sm font-bold disabled:opacity-60 lg:h-10 lg:w-36 lg:text-[13px]">{pending ? '저장 중' : '임시 저장'}</button>
+        <button type="button" disabled={pending} onClick={() => void save('confirmed')} className="h-12 rounded-full bg-[#15803D] text-sm font-black text-white disabled:opacity-60 lg:h-10 lg:w-40 lg:text-[13px]">{pending ? '저장 중' : '정산 저장'}</button>
       </div>
 
       {mobileIndex !== null && lines[mobileIndex] && (
@@ -485,6 +503,12 @@ export default function SettlementSheet({ jobId, onBack, onChanged }: { jobId: s
       )}
     </div>
   );
+}
+
+function sheetIsNarrow() {
+  const viewport = window.innerWidth;
+  const sheet = (viewport >= 1024 ? viewport - 224 : viewport) - 24;
+  return sheet < 1100;
 }
 
 function moveLine(lines: Draft[], index: number, delta: number) {
@@ -497,82 +521,73 @@ function moveLine(lines: Draft[], index: number, delta: number) {
 }
 
 function Choice({ label, value, options, custom, compact, cell, onChange, onCustom, onKey }: { label: string; value: string; options: string[]; custom: boolean; compact?: boolean; cell?: string; onChange: (value: string, custom: boolean) => void; onCustom: (value: string) => void; onKey?: (event: KeyboardEvent<HTMLElement>) => void }) {
-  const listed = options.includes(value) || value === '';
-  if (custom || !listed) {
-    return <input data-cell={cell} aria-label={label} value={value} placeholder={`${label} 입력`} onChange={(event) => onChange(event.target.value, true)} onBlur={() => onCustom(value)} onKeyDown={onKey} className={compact ? compactClass : fieldClass} />;
-  }
+  const listed = value !== '' && options.includes(value);
+  const showCustom = custom || (value !== '' && !listed);
+  const selectClass = compact ? `${compactClass} w-full min-w-0 pr-5!` : fieldClass;
   return (
-    <select data-cell={cell} aria-label={label} value={value} onKeyDown={onKey} onChange={(event) => onChange(event.target.value === '__custom' ? '' : event.target.value, event.target.value === '__custom')} className={compact ? compactClass : fieldClass}>
-      <option value="">선택</option>
-      {options.map((option) => <option key={option} value={option}>{option}</option>)}
-      <option value="__custom">직접 입력</option>
-    </select>
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <select data-cell={cell} aria-label={label} value={showCustom ? '__custom' : value} onKeyDown={onKey} onChange={(event) => onChange(event.target.value === '__custom' ? (listed ? '' : value) : event.target.value, event.target.value === '__custom')} className={selectClass}>
+        <option value="">선택</option>
+        {options.map((option) => <option key={option} value={option}>{option}</option>)}
+        <option value="__custom">직접 입력</option>
+      </select>
+      {showCustom && <input aria-label={`${label} 직접 입력`} value={value} placeholder={`${label} 입력`} onChange={(event) => onChange(event.target.value, true)} onBlur={() => onCustom(value)} className={selectClass} />}
+    </span>
   );
 }
 
 function MeasureFields({ line, compact, onChange }: { line: Draft; compact?: boolean; onChange: (patch: Partial<Draft>, measure?: boolean) => void }) {
-  const input = compact ? `${compactClass} w-11 text-right` : fieldClass;
+  const input = compact ? `${compactClass} w-14 shrink-0 px-1 text-right tabular-nums` : fieldClass;
+  const countInput = compact ? `${compactClass} w-12 shrink-0 px-1 text-right tabular-nums` : fieldClass;
+  const unitClass = 'shrink-0 text-[12px] leading-none text-[#64748B]';
   const choices = widthChoices(line.formula);
   const customWidth = choices.length > 0 && line.widthM !== '' && !choices.includes(line.widthM);
-  if (line.formula === 'lump') return <span className="text-xs text-[#64748B]">1식</span>;
-  if (line.formula === 'direct') return <input aria-label="산출규격" value={line.spec} placeholder="규격" onChange={(event) => onChange({ spec: event.target.value, specLocked: false }, false)} className={compact ? compactClass : fieldClass} />;
-  if (line.formula === 'count') {
-    return (
-      <span className="flex items-center gap-1">
-        <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={`${input} text-right`} />
-        <span className="text-[12px] text-[#64748B]">개</span>
-      </span>
-    );
+  if (line.kind === 'lump' || line.formula === 'lump') return <span className="text-xs text-[#64748B]">1식</span>;
+  if (isCountUnit(line.unit) || line.formula === 'direct') {
+    return <input aria-label="산출규격" value={line.spec} placeholder="규격(선택)" onChange={(event) => onChange({ spec: event.target.value, specLocked: true }, false)} className={compact ? `${compactClass} w-full` : fieldClass} />;
   }
-  if (line.formula === 'symbol') {
-    return (
-      <span className="flex min-w-0 items-center gap-1">
-        <input aria-label="개당 면적" inputMode="decimal" value={line.eachArea} placeholder="개당" onChange={(event) => onChange({ eachArea: digits(event.target.value) }, true)} className={`${input} text-right`} />
-        <span className="text-[12px] text-[#64748B]">㎡</span>
-        <span className="text-xs">×</span>
-        <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={`${input} text-right`} />
-        <span className="text-[12px] text-[#64748B]">개</span>
-      </span>
-    );
-  }
-  if (line.formula === 'areaOnly') {
-    return (
-      <span className="flex items-center gap-1">
-        <input aria-label="면적" inputMode="decimal" value={line.areaText} placeholder="면적" onChange={(event) => onChange({ areaText: digits(event.target.value), directArea: true }, true)} className={`${input} text-right`} />
-        <span className="text-[12px] text-[#64748B]">㎡</span>
-      </span>
-    );
-  }
+  const areaMode = line.directArea || line.formula === 'areaOnly';
   return (
     <span className="flex min-w-0 items-center gap-1">
-      {line.formula === 'flexible' && (
-        <select aria-label="산출 방식" value={line.directArea ? 'area' : 'size'} onChange={(event) => onChange({ directArea: event.target.value === 'area', formula: 'flexible' }, true)} className={compact ? `${compactClass} w-14` : fieldClass}>
-          <option value="size">치수</option>
-          <option value="area">면적</option>
-        </select>
-      )}
-      {line.formula === 'flexible' && line.directArea ? (
+      <select aria-label="산출 방식" value={areaMode ? 'area' : 'size'} onChange={(event) => onChange({ directArea: event.target.value === 'area', formula: event.target.value === 'area' ? line.formula : (catalogItem(line.category)?.formula ?? line.formula) }, false)} className={compact ? `${compactClass} w-[4.75rem] shrink-0` : fieldClass}>
+        <option value="size">치수</option>
+        <option value="area">면적</option>
+      </select>
+      {areaMode ? (
         <span className="flex items-center gap-1">
-          <input aria-label="면적" inputMode="decimal" value={line.areaText} placeholder="면적" onChange={(event) => onChange({ areaText: digits(event.target.value), directArea: true }, true)} className={`${input} text-right`} />
-          <span className="text-[12px] text-[#64748B]">㎡</span>
+          <input aria-label="면적" inputMode="decimal" value={line.areaText} placeholder="면적" onChange={(event) => onChange({ areaText: digits(event.target.value), directArea: true }, true)} className={input} />
+          <span className={unitClass}>㎡</span>
         </span>
+      ) : line.formula === 'count' ? (
+        <span className="flex items-center gap-1">
+          <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={countInput} />
+          <span className={unitClass}>개</span>
+        </span>
+      ) : line.formula === 'symbol' ? (
+        <>
+          <input aria-label="개당 면적" inputMode="decimal" value={line.eachArea} placeholder="개당" onChange={(event) => onChange({ eachArea: digits(event.target.value) }, true)} className={input} />
+          <span className={unitClass}>㎡</span>
+          <span className="shrink-0 text-[12px] leading-none">×</span>
+          <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={countInput} />
+          <span className={unitClass}>개</span>
+        </>
       ) : (
         <>
-          <input data-spec="length" aria-label="길이" inputMode="decimal" value={line.lengthM} placeholder="길이" onChange={(event) => onChange({ lengthM: digits(event.target.value) }, true)} className={`${input} text-right`} />
-          <span className="text-[12px] text-[#64748B]">m</span>
-          <span className="text-xs">×</span>
+          <input data-spec="length" aria-label="길이" inputMode="decimal" value={line.lengthM} placeholder="길이" onChange={(event) => onChange({ lengthM: digits(event.target.value) }, true)} className={input} />
+          <span className={unitClass}>m</span>
+          <span className="shrink-0 text-[12px] leading-none">×</span>
           {choices.length > 0 && !customWidth ? (
-            <select aria-label="폭" value={choices.includes(line.widthM) ? line.widthM : 'custom'} onChange={(event) => onChange({ widthM: event.target.value === 'custom' ? '' : event.target.value }, true)} className={compact ? `${compactClass} w-16 text-right` : `${fieldClass} text-right`}>
+            <select aria-label="폭" value={choices.includes(line.widthM) ? line.widthM : 'custom'} onChange={(event) => onChange({ widthM: event.target.value === 'custom' ? '' : event.target.value }, true)} className={compact ? `${compactClass} w-[4.5rem] shrink-0 text-right` : `${fieldClass} text-right`}>
               {choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}
               <option value="custom">직접</option>
             </select>
           ) : (
-            <input aria-label="폭" inputMode="decimal" value={line.widthM} placeholder="폭" onChange={(event) => onChange({ widthM: digits(event.target.value) }, true)} className={`${input} text-right`} />
+            <input aria-label="폭" inputMode="decimal" value={line.widthM} placeholder="폭" onChange={(event) => onChange({ widthM: digits(event.target.value) }, true)} className={input} />
           )}
-          <span className="text-[12px] text-[#64748B]">m</span>
-          <span className="text-xs">×</span>
-          <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={`${input} text-right`} />
-          <span className="text-[12px] text-[#64748B]">개</span>
+          <span className={unitClass}>m</span>
+          <span className="shrink-0 text-[12px] leading-none">×</span>
+          <input aria-label="개수" inputMode="decimal" value={line.count} placeholder="개수" onChange={(event) => onChange({ count: digits(event.target.value) }, true)} className={countInput} />
+          <span className={unitClass}>개</span>
         </>
       )}
     </span>
@@ -596,8 +611,8 @@ function DesktopRow({ line, index, amount, menuOpen, jobMethods, memory, onUpdat
   onDelete: () => void;
 }) {
   const [box, setBox] = useState<{ top: number; left: number } | null>(null);
-  const units = UNITS.includes(line.unit) ? UNITS : [...UNITS, line.unit];
-  const quantityReadOnly = line.formula !== 'direct' && line.kind !== 'lump';
+  const units = line.kind === 'lump' ? ['식'] : (UNITS.includes(line.unit) ? UNITS : [...UNITS, line.unit]);
+  const quantityDirect = isCountUnit(line.unit) || line.formula === 'direct' || line.kind === 'lump';
   const menu = menuOpen && box ? (
     <div className="fixed z-[80] w-40 rounded-xl border border-[#E2E8F0] bg-white p-1 text-[13px] shadow-lg" style={{ top: box.top, left: box.left }}>
       <button type="button" className="block h-8 w-full rounded px-2 text-left font-bold hover:bg-[#F8FAFC]" onClick={() => { onUpdate(index, { noteOpen: !line.noteOpen }); onMenu(); }}>비고</button>
@@ -613,25 +628,25 @@ function DesktopRow({ line, index, amount, menuOpen, jobMethods, memory, onUpdat
   ) : null;
   return (
     <div data-row={index} className={`border-t border-[#E2E8F0] ${index % 2 === 1 ? 'bg-[#F8FAFC]' : 'bg-white'}`}>
-      <div className={`grid ${COLS} items-center gap-1 px-2 py-0.5`}>
+      <div className={`grid ${COLS} min-h-[34px] items-center gap-1 px-2 py-[2px]`}>
         <Choice compact label="공법" value={line.methodLabel} options={methodsOf(jobMethods, line.methodLabel, memory)} custom={line.customMethod} onChange={(value, custom) => onUpdate(index, { methodLabel: value, customMethod: custom })} onCustom={(value) => onCustom('method', value)} onKey={(event) => onKey(event, index, 0)} cell={`${index}-0`} />
-        <Choice compact label="품목" value={line.category} options={categoriesOf(memory)} custom={line.customCategory} onChange={(value, custom) => onUpdate(index, { category: value, customCategory: custom, detail: custom ? '' : (detailsOf(value, memory)[0] ?? '') }, true)} onCustom={(value) => onCustom('category', value)} onKey={(event) => onKey(event, index, 1)} cell={`${index}-1`} />
+        <Choice compact label="품목" value={line.category} options={categoriesOf(memory)} custom={line.customCategory} onChange={(value, custom) => onUpdate(index, { category: value, customCategory: custom, customDetail: false, detail: custom ? '' : (detailsOf(value, memory)[0] ?? '') })} onCustom={(value) => onCustom('category', value)} onKey={(event) => onKey(event, index, 1)} cell={`${index}-1`} />
         <Choice compact label="상세품목" value={line.detail} options={detailsOf(line.category, memory)} custom={line.customDetail} onChange={(value, custom) => onUpdate(index, { detail: value, customDetail: custom })} onCustom={(value) => onCustom('detail', value, line.category)} onKey={(event) => onKey(event, index, 2)} cell={`${index}-2`} />
         <div data-cell={`${index}-3`} onKeyDown={(event) => onKey(event, index, 3)} className="min-w-0">
           <MeasureFields compact line={line} onChange={(patch, measure) => onUpdate(index, patch, measure)} />
         </div>
         <div className="flex min-w-0 gap-1">
-          <input data-cell={`${index}-4`} aria-label="수량" inputMode="decimal" readOnly={quantityReadOnly} value={line.quantity} onChange={(event) => onUpdate(index, { quantity: digits(event.target.value), quantityLocked: false })} onKeyDown={(event) => onKey(event, index, 4)} className={`${compactClass} w-14 text-right ${quantityReadOnly ? 'bg-[#F8FAFC]' : ''}`} />
-          <select aria-label="단위" value={line.unit} onChange={(event) => onUpdate(index, { unit: event.target.value })} className={`${compactClass} w-12`}>
+          <input data-cell={`${index}-4`} aria-label="수량" inputMode="decimal" readOnly={!quantityDirect} value={line.quantity} onChange={(event) => onUpdate(index, { quantity: digits(event.target.value), quantityLocked: true })} onKeyDown={(event) => onKey(event, index, 4)} className={`${compactClass} w-14 shrink-0 px-1 text-right tabular-nums ${quantityDirect ? '' : 'bg-[#F8FAFC]'}`} />
+          <select aria-label="단위" value={line.unit} onChange={(event) => onUpdate(index, { unit: event.target.value })} className={`${compactClass} w-14 shrink-0`}>
             {(line.kind === 'lump' ? ['식'] : units).map((unit) => <option key={unit} value={unit}>{unit}</option>)}
           </select>
         </div>
-        <input data-cell={`${index}-5`} aria-label="단가" inputMode="numeric" value={moneyText(line.unitPrice)} onChange={(event) => onUpdate(index, { unitPrice: event.target.value.replace(/[^0-9]/g, '') })} onKeyDown={(event) => onKey(event, index, 5)} className={`${compactClass} text-right`} />
+        <input data-cell={`${index}-5`} aria-label="단가" inputMode="numeric" value={moneyText(line.unitPrice)} onChange={(event) => onUpdate(index, { unitPrice: event.target.value.replace(/[^0-9]/g, '') })} onKeyDown={(event) => onKey(event, index, 5)} className={`${compactClass} w-full px-1 text-right tabular-nums`} />
         <span className="whitespace-nowrap text-right text-[13px] font-bold tabular-nums">{line.kind === 'reference' ? '참고' : formatWon(amount)}</span>
-        <button data-menu={index} type="button" aria-label={line.note ? '상세 옵션, 비고 있음' : '상세 옵션'} aria-expanded={menuOpen} onClick={(event) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setBox({ top: Math.min(window.innerHeight - 280, rect.bottom + 4), left: Math.max(8, rect.right - 160) }); onMenu(); }} className="h-8 w-7 rounded border text-[13px] font-black">⋯</button>
+        <button data-menu={index} type="button" aria-label={line.note ? '상세 옵션, 비고 있음' : '상세 옵션'} aria-expanded={menuOpen} onClick={(event) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setBox({ top: Math.min(window.innerHeight - 280, rect.bottom + 4), left: Math.max(8, rect.right - 160) }); onMenu(); }} className="h-[30px] w-7 rounded border text-[13px] font-black">⋯</button>
       </div>
       {menu && createPortal(menu, document.body)}
-      {line.noteOpen && <div className="px-2 pb-1"><input aria-label="비고" value={line.note} placeholder="비고" onChange={(event) => onUpdate(index, { note: event.target.value })} className={fieldClass} /></div>}
+      {line.noteOpen && <div className="px-2 pb-1"><input aria-label="비고" value={line.note} placeholder="비고" onChange={(event) => onUpdate(index, { note: event.target.value })} className={`${compactClass} w-full`} /></div>}
     </div>
   );
 }
@@ -649,7 +664,7 @@ function MobileEditor({ line, memory, jobMethods, onChange, onCustom, onClose, o
 }) {
   const units = UNITS.includes(line.unit) ? UNITS : [...UNITS, line.unit];
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#F4F6F8] p-3 lg:hidden">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#F4F6F8] p-3 @min-[1100px]/settlement:hidden">
       <button type="button" onClick={onClose} className="text-xs font-bold text-[#15803D]">목록으로</button>
       <h3 className="mt-2 text-lg font-black">품목 {line.category || '추가'}</h3>
       <div className="mt-3 space-y-3 rounded-2xl border border-[#E2E8F0] bg-white p-3">
@@ -657,25 +672,17 @@ function MobileEditor({ line, memory, jobMethods, onChange, onCustom, onClose, o
           <span className="mt-1 block"><Choice label="공법" value={line.methodLabel} options={methodsOf(jobMethods, line.methodLabel, memory)} custom={line.customMethod} onChange={(value, custom) => onChange({ methodLabel: value, customMethod: custom })} onCustom={(value) => onCustom('method', value)} /></span>
         </label>
         <label className="block text-xs font-bold">품목
-          <span className="mt-1 block"><Choice label="품목" value={line.category} options={categoriesOf(memory)} custom={line.customCategory} onChange={(value, custom) => onChange({ category: value, customCategory: custom, detail: custom ? '' : (detailsOf(value, memory)[0] ?? '') }, true)} onCustom={(value) => onCustom('category', value)} /></span>
+          <span className="mt-1 block"><Choice label="품목" value={line.category} options={categoriesOf(memory)} custom={line.customCategory} onChange={(value, custom) => onChange({ category: value, customCategory: custom, customDetail: false, detail: custom ? '' : (detailsOf(value, memory)[0] ?? '') })} onCustom={(value) => onCustom('category', value)} /></span>
         </label>
         <label className="block text-xs font-bold">상세품목
           <span className="mt-1 block"><Choice label="상세품목" value={line.detail} options={detailsOf(line.category, memory)} custom={line.customDetail} onChange={(value, custom) => onChange({ detail: value, customDetail: custom })} onCustom={(value) => onCustom('detail', value, line.category)} /></span>
         </label>
-        {line.formula === 'flexible' && (
-          <label className="block text-xs font-bold">산출 방식
-            <select aria-label="산출 방식" value={line.directArea ? 'area' : 'size'} onChange={(event) => onChange({ directArea: event.target.value === 'area' }, true)} className={`${fieldClass} mt-1`}>
-              <option value="size">길이×폭×개수</option>
-              <option value="area">실제 면적</option>
-            </select>
-          </label>
-        )}
         <label className="block text-xs font-bold">산출규격
           <span className="mt-1 block"><MeasureFields line={line} onChange={onChange} /></span>
         </label>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs font-bold">수량
-            <input aria-label="수량" inputMode="decimal" readOnly={line.formula !== 'direct' && line.kind !== 'lump'} value={line.quantity} onChange={(event) => onChange({ quantity: digits(event.target.value), quantityLocked: false })} className={`${fieldClass} mt-1 text-right`} />
+            <input aria-label="수량" inputMode="decimal" readOnly={!(isCountUnit(line.unit) || line.formula === 'direct' || line.kind === 'lump')} value={line.quantity} onChange={(event) => onChange({ quantity: digits(event.target.value), quantityLocked: true })} className={`${fieldClass} mt-1 text-right`} />
           </label>
           <label className="text-xs font-bold">단위
             <select aria-label="단위" value={line.unit} onChange={(event) => onChange({ unit: event.target.value })} className={`${fieldClass} mt-1`}>

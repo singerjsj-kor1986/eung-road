@@ -25,6 +25,19 @@ export const CATALOG: CatalogItem[] = [
 export const METHODS = ['융착식', '수용성', '상온형(MMA)', '미끄럼방지', '시설물설치', '기존 도색 제거', '기타'];
 const LEGACY_METHODS = ['페인트', '탄력봉', '카스토퍼', '시설물'];
 
+export const COUNT_UNITS = ['대', '개', '개소', '식'];
+
+export function isCountUnit(unit: string) {
+  return COUNT_UNITS.includes(unit);
+}
+
+/** 새 행의 기본 단위입니다. 저장된 행의 단위는 바꾸지 않습니다. */
+export function defaultUnit(category: string) {
+  if (category === '주차장 도색') return '대';
+  if (category === '시설물설치') return '개';
+  return '㎡';
+}
+
 export const LANE_WIDTHS = ['0.1', '0.15', '0.3'];
 export const CROSS_WIDTHS = ['0.3', '0.45'];
 
@@ -199,18 +212,20 @@ export function interpretLine(workItem: string, spec: string, methods: string[] 
   return base;
 }
 
-export function measuredSpec(input: { formula: Formula; directArea: boolean; lengthM: string; widthM: string; count: string; eachArea: string; areaText: string; spec: string }): string {
+export function measuredSpec(input: { formula: Formula; directArea: boolean; lengthM: string; widthM: string; count: string; eachArea: string; areaText: string; spec: string; unit?: string }): string {
+  if (input.unit && isCountUnit(input.unit)) return input.spec;
+  if (input.directArea || input.formula === 'areaOnly') return input.areaText ? `면적 ${input.areaText}m2` : '';
   if (input.formula === 'symbol') return `개당 ${input.eachArea || '0'}m2×${input.count || '0'}`;
-  if (input.formula === 'areaOnly' || (input.formula === 'flexible' && input.directArea)) return input.areaText ? `면적 ${input.areaText}m2` : '';
   if (input.formula === 'count') return `개수 ${input.count || '0'}`;
   if (input.formula === 'lump') return '';
   if (input.formula === 'direct') return input.spec;
   return `${input.lengthM || '0'}m×${input.widthM || '0'}m×${input.count || '0'}`;
 }
 
-export function measuredQuantity(input: { formula: Formula; directArea: boolean; lengthM: string; widthM: string; count: string; eachArea: string; areaText: string }): number | null {
-  if (input.formula === 'symbol') return symbolArea(input.eachArea, input.count);
-  if (input.formula === 'areaOnly' || (input.formula === 'flexible' && input.directArea)) return roundQuantity(numberOf(input.areaText));
+export function measuredQuantity(input: { formula: Formula; directArea: boolean; lengthM: string; widthM: string; count: string; eachArea: string; areaText: string; unit?: string }): number | null {
+  if (input.unit && isCountUnit(input.unit)) return null;
+  if (input.formula === 'symbol' && !input.directArea) return symbolArea(input.eachArea, input.count);
+  if (input.formula === 'areaOnly' || input.directArea) return roundQuantity(numberOf(input.areaText));
   if (input.formula === 'count') return roundQuantity(numberOf(input.count));
   if (input.formula === 'lump') return 1;
   if (input.formula === 'direct') return null;

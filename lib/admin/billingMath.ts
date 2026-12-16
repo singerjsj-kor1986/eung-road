@@ -46,11 +46,30 @@ export type SettlementKind = 'billable' | 'reference' | 'lump';
  * 참고 물량은 빼니다. 조정금액은 부가세 계산 전에 공급 기준 금액에 반영합니다.
  * 별도는 조정 후 공급가액의 10%, 포함은 조정 후 총액에서 공급가액을 나눕니다.
  */
-/** 공급가액 합계와 수동 조정액을 절사 단위에 맞춘 추가 조정액입니다. 이미 맞으면 0입니다. */
-export function truncationAdjustment(base: number, manual: number, unit: number): number {
+/** 포함 방식의 총액에서 공급가액이 나오도록 맞춘 총액입니다. */
+function grossForSupply(supply: number) {
+  let total = supply + Math.round(supply * 0.1);
+  for (let step = 0; step < 5 && Math.round(total / 1.1) !== supply; step += 1) {
+    total += Math.round(total / 1.1) > supply ? -1 : 1;
+  }
+  return total;
+}
+
+/**
+ * 합산 공급가액을 절사 단위에 맞춘 추가 조정액입니다. 이미 맞으면 0입니다.
+ * 포함은 총액이 아니라 공급가액(총액÷1.1)을 절사한 뒤 부가세를 다시 계산합니다.
+ */
+export function truncationAdjustment(base: number, manual: number, unit: number, vatMode: VatMode = 'exclusive'): number {
   if (!Number.isFinite(base) || !Number.isFinite(manual) || !Number.isFinite(unit) || unit <= 0) return 0;
   const current = Math.round(base) + Math.round(manual);
   if (current <= 0) return 0;
+  if (vatMode === 'inclusive') {
+    const supply = Math.round(current / 1.1);
+    if (supply <= 0) return 0;
+    const targetSupply = Math.floor(supply / unit) * unit;
+    if (targetSupply === supply) return 0;
+    return grossForSupply(targetSupply) - current;
+  }
   return Math.floor(current / unit) * unit - current;
 }
 
