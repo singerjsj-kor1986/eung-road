@@ -22,6 +22,9 @@ export const CATALOG: CatalogItem[] = [
   { name: '기타 작업', formula: 'direct', details: ['직접 입력'] },
 ];
 
+export const METHODS = ['융착식', '수용성', '상온형(MMA)', '미끄럼방지', '시설물설치', '기존 도색 제거', '기타'];
+const LEGACY_METHODS = ['페인트', '탄력봉', '카스토퍼', '시설물'];
+
 export const LANE_WIDTHS = ['0.1', '0.15', '0.3'];
 export const CROSS_WIDTHS = ['0.3', '0.45'];
 
@@ -112,7 +115,21 @@ export function parseCount(spec: string): string | null {
   return matched ? matched[1] : null;
 }
 
+export function splitMethod(workItem: string, extra: string[] = []): { method: string; rest: string } {
+  const text = workItem.trim();
+  const names = [...METHODS, ...LEGACY_METHODS, ...extra].filter(Boolean).sort((left, right) => right.length - left.length);
+  const found = names.find((name) => text === name || text.startsWith(`${name} `));
+  if (!found) return { method: '', rest: text };
+  const rest = text.slice(found.length).trim();
+  const startsAsItem = CATALOG.some((item) => text === item.name || text.startsWith(`${item.name} `));
+  const restIsItem = CATALOG.some((item) => rest === item.name || rest.startsWith(`${item.name} `)) || LEGACY.some(([pattern]) => pattern.test(rest));
+  if (!rest) return CATALOG.some((item) => item.name === found) ? { method: '', rest: text } : { method: found, rest: '' };
+  if (startsAsItem && !restIsItem) return { method: '', rest: text };
+  return { method: found, rest };
+}
+
 export interface InterpretedLine {
+  method: string;
   category: string;
   detail: string;
   formula: Formula;
@@ -125,10 +142,9 @@ export interface InterpretedLine {
   known: boolean;
 }
 
-export function interpretLine(workItem: string, spec: string, method: string, customCategories: string[] = []): InterpretedLine {
-  const text = workItem.trim();
-  const prefix = method.trim();
-  const rest = prefix && text.startsWith(prefix) ? text.slice(prefix.length).trim() : text;
+export function interpretLine(workItem: string, spec: string, methods: string[] = [], customCategories: string[] = []): InterpretedLine {
+  const split = splitMethod(workItem, methods);
+  const rest = split.rest;
   let category = rest;
   let detail = '';
   let known = false;
@@ -156,6 +172,7 @@ export function interpretLine(workItem: string, spec: string, method: string, cu
   const direct = parseDirectArea(spec);
   const count = parseCount(spec);
   const base: InterpretedLine = {
+    method: split.method,
     category,
     detail,
     formula: known || catalog ? formula : 'direct',

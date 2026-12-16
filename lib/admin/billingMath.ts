@@ -46,6 +46,14 @@ export type SettlementKind = 'billable' | 'reference' | 'lump';
  * 참고 물량은 빼니다. 조정금액은 부가세 계산 전에 공급 기준 금액에 반영합니다.
  * 별도는 조정 후 공급가액의 10%, 포함은 조정 후 총액에서 공급가액을 나눕니다.
  */
+/** 공급가액 합계와 수동 조정액을 절사 단위에 맞춘 추가 조정액입니다. 이미 맞으면 0입니다. */
+export function truncationAdjustment(base: number, manual: number, unit: number): number {
+  if (!Number.isFinite(base) || !Number.isFinite(manual) || !Number.isFinite(unit) || unit <= 0) return 0;
+  const current = Math.round(base) + Math.round(manual);
+  if (current <= 0) return 0;
+  return Math.floor(current / unit) * unit - current;
+}
+
 export function settlementMoney(lines: Array<{ kind?: SettlementKind; quantity: number; unitPrice: number }>, vatMode: VatMode, adjustment = 0) {
   const base = lines
     .filter((line) => line.kind !== 'reference')
