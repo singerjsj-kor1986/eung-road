@@ -46,3 +46,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local verification scripts
+/.cursor/tmp/
+
+# test database bootstrap; do not publish
+/supabase/test-bootstrap.sql
